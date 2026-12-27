@@ -1,0 +1,446 @@
+﻿<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="claude:search" content="TanaTracker, pencatat transaksi investasi pribadi." />
+  <title>TanaTracker</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <header class="app-header">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24"><path d="M4 16 9 11l3 3 7-8M14 6h5v5" /></svg>
+        </span>
+        <div class="brand-copy">
+          <h1>TanaTracker</h1>
+          <p id="greetingText">Hai, Investor</p>
+        </div>
+      </div>
+      <div class="header-actions">
+        <button class="streak-badge" id="streakOpenBtn" type="button" aria-label="Buka ringkasan streak bulanan" aria-controls="streakOverlay" aria-expanded="false" title="Streak menabung bulanan">
+          <span class="flame" id="flameIcon" aria-hidden="true">&#128293;</span>
+          <strong id="streakNum">0</strong>
+        </button>
+        <button class="header-avatar" id="headerAvatar" type="button" aria-label="Buka Profil">I</button>
+      </div>
+    </header>
+
+    <main class="main-content">
+      <nav class="bottom-nav" aria-label="Navigasi utama">
+        <span class="nav-indicator" aria-hidden="true"></span>
+        <button class="nav-item active" id="tabBtnPortfolio" type="button">
+          <span class="nav-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24"><path d="m3 10 9-7 9 7v10a1 1 0 0 1-1 1h-5v-7H9v7H4a1 1 0 0 1-1-1z" /></svg>
+          </span>
+          <span>Portofolio</span>
+        </button>
+        <button class="nav-item" id="tabBtnTx" type="button">
+          <span class="nav-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24"><path d="M4 17 17 4m-9 0h9v9M5 7l4 4m-4 6 4-4m5 5 4-4" /></svg>
+          </span>
+          <span>Transaksi</span>
+        </button>
+        <button class="nav-item" id="tabBtnAdd" type="button">
+          <span class="nav-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" /><path d="M12 7v10M7 12h10" /></svg>
+          </span>
+          <span>Tambah</span>
+        </button>
+        <button class="nav-item" id="tabBtnReport" type="button">
+          <span class="nav-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 9 9h-9zM15 3.5V9h5.5A9 9 0 0 0 15 3.5z" /></svg>
+          </span>
+          <span>Laporan</span>
+        </button>
+      </nav>
+
+      <section class="panel active" id="panelPortfolio">
+        <div class="portfolio-hero">
+          <div class="eyebrow">NILAI PORTOFOLIO</div>
+          <div class="hero-value" id="dcValue">Rp 0</div>
+          <div class="hero-meta">
+            <span id="portfolioTxCount">0 transaksi tercatat</span>
+            <span class="hero-month-change" id="portfolioMonthChange">Bulan ini: Rp 0</span>
+          </div>
+          <div class="hero-divider"></div>
+          <div class="hero-link-row">
+            <span>Pantau grafik &amp; rincian aset</span>
+            <button type="button" class="performance-open" id="openPerformanceBtn">
+              Lihat Performa <span aria-hidden="true">&#8594;</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="portfolio-total-grid" aria-label="Ringkasan arus transaksi">
+          <article class="report-stat">
+            <span>Total Diinvestasikan</span>
+            <strong id="portfolioInvested">Rp 0</strong>
+          </article>
+          <article class="report-stat">
+            <span>Total Ditarik / Jual</span>
+            <strong id="portfolioWithdrawn">Rp 0</strong>
+          </article>
+        </div>
+
+        <div class="section-heading">
+          <h2>Ringkasan Komposisi</h2>
+          <span id="categoryCount">0 kategori</span>
+        </div>
+        <div class="composition-grid" id="list"></div>
+      </section>
+
+      <section class="panel" id="panelTx">
+        <div class="page-heading">
+          <div>
+            <h2>Riwayat Transaksi</h2>
+            <p>Semua catatan beli &amp; jual aset kamu</p>
+          </div>
+          <span class="count-badge" id="txCount">0</span>
+        </div>
+        <div class="tx-tools">
+          <input class="tx-search" id="txSearch" placeholder="Cari aset atau kategori" aria-label="Cari transaksi" />
+          <div class="tx-filter">
+            <button type="button" class="active" data-f="all">Semua</button>
+            <button type="button" data-f="buy">Beli</button>
+            <button type="button" data-f="sell">Jual</button>
+          </div>
+        </div>
+        <div id="txlist"></div>
+      </section>
+
+      <section class="panel" id="panelAdd">
+        <div class="page-heading">
+          <div>
+            <h2>Tambah Transaksi</h2>
+            <p>Catat transaksi untuk memperbarui portofolio</p>
+          </div>
+        </div>
+        <form id="form" class="transaction-form">
+          <div class="full">
+            <label for="cat">Kategori</label>
+            <div class="category-picker" data-category-picker>
+              <select id="cat" required>
+                <option value="" disabled selected>Pilih kategori</option>
+                <option value="Saham">Saham</option>
+                <option value="Emas">Emas</option>
+                <option value="Crypto">Crypto</option>
+                <option value="Reksadana">Reksadana</option>
+              </select>
+              <button class="category-trigger" type="button" role="combobox" aria-label="Pilih kategori aset" aria-haspopup="listbox" aria-expanded="false" aria-required="true" aria-autocomplete="none">
+                <span data-category-label>Pilih kategori</span><span class="category-chevron" aria-hidden="true"></span>
+              </button>
+              <div class="category-menu" role="listbox" aria-label="Pilih kategori" tabindex="-1" hidden></div>
+            </div>
+          </div>
+          <div class="full">
+            <label for="name">Nama Aset</label>
+            <input id="name" class="asset-name-input" required />
+          </div>
+          <div class="full">
+            <label>Jenis Transaksi</label>
+            <div class="toggle">
+              <button type="button" id="btnBuy" class="active-buy">Beli</button>
+              <button type="button" id="btnSell">Jual</button>
+            </div>
+          </div>
+          <div class="full">
+            <label for="txdate">Tanggal Transaksi</label>
+            <input id="txdate" type="date" required />
+          </div>
+          <div class="full">
+            <label id="amountLabel" for="amount">Total Uang (Rp)</label>
+            <input id="amount" type="number" step="any" min="0.01" required />
+          </div>
+          <button type="submit" class="btn-add">Catat Transaksi</button>
+        </form>
+      </section>
+
+      <section class="panel" id="panelReport">
+        <div class="page-heading">
+          <div>
+            <h2>Laporan Ringkas</h2>
+            <p>Akumulasi dana masuk, keluar, &amp; konsistensi bulanan</p>
+          </div>
+        </div>
+        <div class="report-tabs">
+          <button type="button" class="active" id="reportSummaryTab">Ringkasan</button>
+          <button type="button" id="reportMonthlyTab">Bulanan</button>
+        </div>
+        <div id="reportSummaryView">
+          <div class="report-stat-grid">
+            <article class="report-stat">
+              <span>Total Diinvestasikan</span>
+              <strong id="reportInvested">Rp 0</strong>
+            </article>
+            <article class="report-stat">
+              <span>Total Ditarik / Jual</span>
+              <strong id="reportWithdrawn">Rp 0</strong>
+            </article>
+          </div>
+          <article class="consistency-card">
+            <div>
+              <span>Total Bulan Unik Tercatat</span>
+              <strong>Riwayat konsistensi</strong>
+            </div>
+            <b id="reportMonths">0 Bulan</b>
+          </article>
+          <article class="proportion-card">
+            <div class="proportion-head">
+              <span>Proporsi Kategori Aktif</span>
+              <strong id="reportPortfolioTotal">Rp 0</strong>
+            </div>
+            <div id="reportProportions"></div>
+          </article>
+        </div>
+        <div id="reportMonthlyView" hidden>
+          <div class="report-controls">
+            <button type="button" id="yearPrev" aria-label="Tahun sebelumnya">&#8249;</button>
+            <div class="report-year" id="reportYear"></div>
+            <button type="button" id="yearNext" aria-label="Tahun berikutnya">&#8250;</button>
+          </div>
+          <div class="report-title" id="reportTitle"></div>
+          <div class="table-scroll">
+            <table class="report-table" id="reportTable"></table>
+          </div>
+          <div class="print-only" id="printReportDetail"></div>
+          <button type="button" class="btn-export-pdf" id="exportPdfBtn">Ekspor Laporan Tahunan (PDF)</button>
+          <div class="hint-text">Pilih &ldquo;Simpan sebagai PDF&rdquo; di jendela cetak.</div>
+        </div>
+      </section>
+
+      <section class="panel" id="panelProfile">
+        <div class="page-heading">
+          <div>
+            <h2>Profil</h2>
+            <p>Personalisasi dan kelola data lokal TanaTracker</p>
+          </div>
+        </div>
+        <article class="profile-card profile-identity">
+          <div class="profile-avatar" id="profileAvatar" aria-hidden="true">I</div>
+          <div class="profile-identity-copy">
+            <span>Nama panggilan</span>
+            <strong id="profileDisplayName">Investor</strong>
+          </div>
+        </article>
+        <button class="profile-action-btn" id="logoutBtn" type="button">Keluar</button>
+        <p class="cloud-sync-status" id="cloudSyncStatus" role="status" aria-live="polite"></p>
+        <form class="profile-card profile-form" id="profileForm">
+          <label for="usernameInput">Username / Nama Panggilan</label>
+          <div class="profile-name-row">
+            <input id="usernameInput" type="text" maxlength="40" autocomplete="nickname" />
+            <button class="profile-save-btn" type="submit">Simpan</button>
+          </div>
+        </form>
+
+        <section class="profile-card profile-section" aria-labelledby="profileThemeHeading">
+          <div class="profile-section-heading">
+            <div><h3 id="profileThemeHeading">Tampilan</h3><p>Pilih tema aplikasi</p></div>
+          </div>
+          <div class="theme-segment profile-theme-segment" role="group" aria-label="Tema aplikasi">
+            <button type="button" data-theme-mode="dark" aria-pressed="false">Gelap</button>
+            <button type="button" data-theme-mode="light" aria-pressed="false">Terang</button>
+            <button type="button" data-theme-mode="auto" aria-pressed="false">Otomatis</button>
+          </div>
+        </section>
+
+        <section class="profile-card profile-section" aria-labelledby="profileSummaryHeading">
+          <div class="profile-section-heading"><div><h3 id="profileSummaryHeading">Ringkasan Akun Lokal</h3><p>Data tersimpan di perangkat ini</p></div></div>
+          <div class="profile-summary-grid">
+            <div><span>Total transaksi</span><strong id="profileTxTotal">0</strong></div>
+            <div><span>Streak aktif</span><strong id="profileStreakTotal">0 bulan</strong></div>
+            <div><span>Kategori aktif</span><strong id="profileCategoryTotal">0</strong></div>
+          </div>
+        </section>
+
+        <section class="profile-card profile-section profile-backup" aria-labelledby="profileBackupHeading">
+          <div class="profile-section-heading"><div><h3 id="profileBackupHeading">Data &amp; Backup</h3><p>Ekspor atau pulihkan salinan data aplikasi</p></div></div>
+          <button class="profile-action-btn" id="exportJsonBtn" type="button">Cadangkan Data</button>
+          <label class="profile-import-label" for="importJsonInput">Pulihkan Data</label>
+          <input id="importJsonInput" class="profile-file-input" type="file" accept="application/json,.json" />
+          <p class="profile-help">Impor akan mengganti transaksi, nama, dan preferensi tema lokal saat ini.</p>
+          <div class="profile-danger-zone">
+            <div><strong>Reset Data</strong><span>Hapus transaksi dan personalisasi dari perangkat ini.</span></div>
+            <button class="profile-reset-btn" id="resetDataBtn" type="button">Reset Data</button>
+          </div>
+        </section>
+      </section>
+
+      <section class="panel" id="panelPerformance">
+        <button class="back-btn" id="backFromPerformance" type="button">&#8592; Kembali ke Portofolio</button>
+        <article class="performance-card">
+          <div class="performance-label">Nilai Portofolio</div>
+          <div class="performance-value" id="performanceValue">Rp 0</div>
+          <div class="performance-chart-wrap">
+            <div class="performance-empty" id="performanceEmpty">
+              <span class="empty-chart-icon" aria-hidden="true">&#8984;</span>
+              <strong>Belum cukup data grafik</strong>
+              <span>Grafik akan muncul setelah minimal 2 catatan di periode ini.</span>
+            </div>
+            <canvas id="performanceChart" aria-label="Grafik nilai portofolio"></canvas>
+          </div>
+          <div class="performance-filters" id="performanceFilters" role="group" aria-label="Rentang waktu">
+            <button type="button" data-range="1D">1D</button>
+            <button type="button" data-range="1W">1W</button>
+            <button type="button" data-range="1M">1M</button>
+            <button type="button" data-range="3M">3M</button>
+            <button type="button" data-range="YTD">YTD</button>
+            <button type="button" data-range="1Y">1Y</button>
+            <button type="button" data-range="All" class="active">All</button>
+          </div>
+        </article>
+        <h2 class="performance-heading">Aset yang Dimiliki</h2>
+        <div id="performanceAssets"></div>
+      </section>
+
+      <section class="panel" id="panelCatDetail">
+        <button class="back-btn" id="backFromCat" type="button">&#8592; Kembali</button>
+        <div class="cd-header">
+          <div>
+            <div class="cd-title" id="cdTitle"></div>
+            <div class="cd-sub" id="cdSub"></div>
+          </div>
+        </div>
+        <div class="cd-value-card">
+          <div class="dc-label">Nilai Portofolio Kategori</div>
+          <div class="cd-value" id="cdValue">Rp 0</div>
+        </div>
+        <h2>Aset di kategori ini</h2>
+        <div id="cdAssets"></div>
+      </section>
+
+      <section class="panel" id="panelMonthDetail">
+        <button class="back-btn" id="backFromMonth" type="button">&#8592; Kembali</button>
+        <div class="cd-header">
+          <div class="cd-icon" aria-hidden="true">&#128197;</div>
+          <div>
+            <div class="cd-title" id="mdTitle"></div>
+            <div class="cd-sub" id="mdSub"></div>
+          </div>
+        </div>
+        <h2>Transaksi bulan ini</h2>
+        <div id="mdList"></div>
+      </section>
+    </main>
+  </div>
+
+  <div class="overlay" id="overlay">
+    <div class="sheet">
+      <h3 id="dName"></h3>
+      <div class="scat" id="dCat"></div>
+      <div class="drow"><span class="dlabel">Total uang dipakai beli</span><span id="dCost"></span></div>
+      <div class="drow"><span class="dlabel">Jumlah kali beli</span><span id="dCount"></span></div>
+      <div class="drow"><span class="dlabel">Persentase portofolio</span><span id="dPct"></span></div>
+      <button class="close-sheet" id="closeSheet" type="button">Tutup</button>
+    </div>
+  </div>
+
+  <div class="overlay" id="editOverlay">
+    <div class="sheet">
+      <h3>Edit Transaksi</h3>
+      <div class="edit-grid">
+        <div class="full">
+          <label for="eCat">Kategori</label>
+          <div class="category-picker" data-category-picker>
+            <select id="eCat" required>
+              <option value="" disabled>Pilih kategori</option>
+              <option value="Saham">Saham</option>
+              <option value="Emas">Emas</option>
+              <option value="Crypto">Crypto</option>
+              <option value="Reksadana">Reksadana</option>
+            </select>
+            <button class="category-trigger" type="button" role="combobox" aria-label="Pilih kategori aset" aria-haspopup="listbox" aria-expanded="false" aria-required="true" aria-autocomplete="none">
+              <span data-category-label>Pilih kategori</span><span class="category-chevron" aria-hidden="true"></span>
+            </button>
+            <div class="category-menu" role="listbox" aria-label="Pilih kategori" tabindex="-1" hidden></div>
+          </div>
+        </div>
+        <div class="full">
+          <label for="eName">Nama aset</label>
+          <input id="eName" class="asset-name-input" required />
+        </div>
+        <div class="toggle full">
+          <button type="button" id="eBtnBuy" class="active-buy">Beli</button>
+          <button type="button" id="eBtnSell">Jual</button>
+        </div>
+        <div class="full">
+          <label for="eDate">Tanggal transaksi</label>
+          <input id="eDate" type="date" required />
+        </div>
+        <div class="full">
+          <label id="eAmountLabel" for="eAmount">Total uang (Rp)</label>
+          <input id="eAmount" type="number" step="any" min="0.01" required />
+        </div>
+      </div>
+      <button class="btn-add" id="saveEdit" type="button">Simpan Perubahan</button>
+      <button class="danger-btn" id="deleteEdit" type="button">Hapus Transaksi Ini</button>
+      <button class="close-sheet" id="cancelEdit" type="button">Batal</button>
+    </div>
+  </div>
+
+  <div class="overlay" id="streakOverlay" aria-hidden="true">
+    <section class="sheet streak-sheet" role="dialog" aria-modal="true" aria-labelledby="streakSheetTitle">
+      <button class="streak-close" id="closeStreakSheet" type="button" aria-label="Tutup ringkasan streak">&times;</button>
+      <div class="streak-sheet-top">
+        <span class="streak-sheet-flame" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12.2 2.5c.5 3.4-2.8 4.8-2.4 7.6.2 1.2 1.1 1.8 2 1.9-.2-1.7 1.2-3.2 2.3-4.1 2.7 2.3 4.5 5.2 3.9 8.2-.6 3.1-3.2 5.4-6.3 5.4-3.8 0-6.7-2.7-6.7-6.4 0-3 1.7-5.6 4-7.6-.2 2.2.2 3.2 1 3.7C9.7 8 12.2 6.4 12.2 2.5Z" /></svg></span>
+        <div><div class="eyebrow">TOTAL STREAK BULANAN</div><h2 id="streakSheetTitle"><span id="streakSheetCurrent">0</span> bulan</h2><p>Ritme investasi bulananmu</p></div>
+      </div>
+      <article class="longest-streak-card"><div><span>Longest Streaks</span><small>Rekor bulan beruntun</small></div><strong><span id="longestStreakValue">0</span><small>bulan</small></strong></article>
+      <div class="streak-calendar-heading"><h3>Aktivitas bulanan</h3><div class="streak-year-controls"><button id="streakYearPrev" type="button" aria-label="Tahun sebelumnya">&#8249;</button><strong id="streakCalendarYear"></strong><button id="streakYearNext" type="button" aria-label="Tahun berikutnya">&#8250;</button></div></div>
+      <div class="streak-month-grid" id="streakMonthGrid" role="list" aria-label="Transaksi per bulan"></div>
+      <div class="streak-status-banner" id="streakStatusBanner" role="status"></div>
+    </section>
+  </div>
+
+  <div class="overlay" id="deleteConfirmOverlay" aria-hidden="true">
+    <section class="sheet delete-confirm-sheet" role="dialog" aria-modal="true" aria-labelledby="deleteConfirmTitle" aria-describedby="deleteConfirmMessage">
+      <span class="delete-confirm-mark" aria-hidden="true">!</span>
+      <h2 id="deleteConfirmTitle">Hapus transaksi?</h2>
+      <p id="deleteConfirmMessage">Transaksi ini akan dihapus dari catatan lokal.</p>
+      <div class="delete-confirm-actions">
+        <button class="delete-confirm-cancel" id="cancelDeleteConfirm" type="button">Batal</button>
+        <button class="delete-confirm-submit" id="confirmDeleteTransaction" type="button">Hapus</button>
+      </div>
+    </section>
+  </div>
+
+  <div class="auth-overlay show" id="authOverlay" aria-hidden="false">
+    <section class="auth-card" role="dialog" aria-modal="true" aria-labelledby="authTitle">
+      <div class="auth-brand-mark" aria-hidden="true">T</div>
+      <div class="auth-heading"><span class="auth-eyebrow">TANATRACKER</span><h2 id="authTitle">Selamat datang kembali</h2><p id="authSubtitle">Masuk untuk melanjutkan perjalanan investasimu.</p></div>
+      <div class="auth-mode-tabs" role="tablist" aria-label="Autentikasi">
+        <button type="button" data-auth-mode="login" class="active" role="tab" aria-selected="true">Masuk</button>
+        <button type="button" data-auth-mode="signup" role="tab" aria-selected="false">Daftar</button>
+      </div>
+      <div class="auth-message" id="authMessage" role="status" aria-live="polite" hidden></div>
+      <form id="loginForm" class="auth-form">
+        <div class="auth-field"><label for="loginEmail">Email</label><input id="loginEmail" name="email" type="email" autocomplete="email" required /></div>
+        <div class="auth-field"><label for="loginPassword">Password</label><div class="auth-password-wrap"><input id="loginPassword" name="password" type="password" autocomplete="current-password" required /><button class="password-toggle" type="button" data-password-target="loginPassword" aria-label="Tampilkan password"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 12s3.4-6 9.5-6 9.5 6 9.5 6-3.4 6-9.5 6-9.5-6-9.5-6Z"/><circle cx="12" cy="12" r="2.5"/></svg></button></div></div>
+        <div class="auth-options"><label class="remember-option"><input id="rememberMe" type="checkbox" /> <span>Ingat saya</span></label><button type="button" class="auth-text-link" data-auth-view="forgot">Lupa password?</button></div>
+        <button class="auth-submit" type="submit">Masuk</button>
+        <p class="auth-switch-copy">Belum punya akun? <button type="button" class="auth-text-link" data-auth-mode="signup">Daftar</button></p>
+      </form>
+      <form id="signupForm" class="auth-form" hidden>
+        <div class="auth-field"><label for="signupName">Username</label><input id="signupName" name="name" type="text" maxlength="40" autocomplete="nickname" aria-describedby="signupNameHint" /><small class="auth-field-hint" id="signupNameHint">Untuk profil dan sapaan. Login tetap menggunakan email dan password.</small></div>
+        <div class="auth-field"><label for="signupEmail">Email</label><input id="signupEmail" name="email" type="email" autocomplete="email" required /></div>
+        <div class="auth-field"><label for="signupPassword">Password</label><div class="auth-password-wrap"><input id="signupPassword" name="password" type="password" autocomplete="new-password" minlength="6" required /><button class="password-toggle" type="button" data-password-target="signupPassword" aria-label="Tampilkan password"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 12s3.4-6 9.5-6 9.5 6 9.5 6-3.4 6-9.5 6-9.5-6-9.5-6Z"/><circle cx="12" cy="12" r="2.5"/></svg></button></div></div>
+        <button class="auth-submit" type="submit">Daftar</button>
+        <p class="auth-switch-copy">Sudah punya akun? <button type="button" class="auth-text-link" data-auth-mode="login">Masuk</button></p>
+      </form>
+      <form id="forgotForm" class="auth-form" hidden>
+        <div class="auth-field"><label for="forgotEmail">Email</label><input id="forgotEmail" name="email" type="email" autocomplete="email" required /></div>
+        <button class="auth-submit" type="submit">Kirim Link Reset</button>
+        <p class="auth-switch-copy"><button type="button" class="auth-text-link" data-auth-mode="login">&#8592; Kembali ke Masuk</button></p>
+      </form>
+      <p class="auth-demo-note">Mode demo lokal · password tidak disimpan atau diverifikasi · siap dihubungkan ke Supabase Auth</p>
+    </section>
+  </div>
+
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="supabase-config.js"></script>
+  <script src="script.js"></script>
+</body>
+</html>
