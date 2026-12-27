@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <meta name="claude:search" content="TanaTracker, pencatat transaksi investasi pribadi." />
   <title>TanaTracker</title>
+  <link rel="icon" href="data:," />
   <link rel="stylesheet" href="style.css" />
 </head>
 <body>
@@ -230,8 +231,8 @@
         <form class="profile-card profile-form" id="profileForm">
           <label for="usernameInput">Username / Nama Panggilan</label>
           <div class="profile-name-row">
-            <input id="usernameInput" type="text" maxlength="40" autocomplete="nickname" />
-            <button class="profile-save-btn" type="submit">Simpan</button>
+            <input id="usernameInput" name="username" type="text" maxlength="40" autocomplete="nickname" />
+            <button class="profile-save-btn" id="saveUsernameBtn" type="submit">Simpan</button>
           </div>
         </form>
 

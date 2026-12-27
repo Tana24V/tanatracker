@@ -4,9 +4,13 @@
 create table if not exists public.profiles (
   id uuid primary key references auth.users (id) on delete cascade,
   username text not null default '',
-  updated_at timestamptz not null default now(),
-  constraint profiles_username_normalized check (username = lower(btrim(username)))
+  updated_at timestamptz not null default now()
 );
+
+alter table public.profiles drop constraint if exists profiles_username_normalized;
+alter table public.profiles drop constraint if exists profiles_username_trimmed;
+alter table public.profiles
+  add constraint profiles_username_trimmed check (username = btrim(username));
 
 create table if not exists public.transactions (
   id uuid primary key default gen_random_uuid(),
@@ -54,7 +58,7 @@ begin
   insert into public.profiles (id, username)
   values (
     new.id,
-    lower(btrim(coalesce(new.raw_user_meta_data ->> 'username', '')))
+    btrim(coalesce(new.raw_user_meta_data ->> 'username', ''))
   )
   on conflict (id) do update
     set username = excluded.username,

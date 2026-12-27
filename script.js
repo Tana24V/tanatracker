@@ -1138,21 +1138,27 @@ async function commitImportedState(nextTransactions, nextUsername, nextTheme) {
 }
 document.getElementById("profileForm").addEventListener("submit", async (event) => {
   event.preventDefault();
-  const nextUsername = document.getElementById("usernameInput").value.replace(/[\u0000-\u001f\u007f]/g, "").trim().toLowerCase().slice(0, 40);
+  const nextUsername = document.getElementById("usernameInput").value.replace(/[\u0000-\u001f\u007f]/g, "").trim().slice(0, 40);
   try {
+    if (supabaseClient && !currentSupabaseUser) throw new Error("Sesi Supabase tidak ditemukan. Masuk kembali sebelum menyimpan username.");
+    if (supabaseClient) {
+      const { error: profileError } = await supabaseClient.from("profiles").upsert({
+        id: currentSupabaseUser.id,
+        username: nextUsername,
+        updated_at: new Date().toISOString(),
+      });
+      if (profileError) throw profileError;
+      const { error: authError } = await supabaseClient.auth.updateUser({ data: { username: nextUsername } });
+      if (authError) throw authError;
+    }
+    profileUsername = nextUsername;
+    document.getElementById("usernameInput").value = nextUsername;
+    updateProfileIdentity();
     localStorage.setItem(scopedStorageKey(PROFILE_KEY), nextUsername);
-  } catch (e) {
-    alert("Nama belum bisa disimpan. Periksa ruang penyimpanan browser.");
-    return;
-  }
-  profileUsername = nextUsername;
-  updateProfileIdentity();
-  if (supabaseClient && currentSupabaseUser) {
-    try {
-      const { error } = await supabaseClient.from("profiles").upsert({ id: currentSupabaseUser.id, username: nextUsername });
-      if (error) setCloudStatus(`Username belum tersinkron: ${error.message}`, "error");
-      else setCloudStatus("Username profil tersimpan.", "success");
-    } catch (error) { setCloudStatus(`Username belum tersinkron: ${error.message}`, "error"); }
+    setCloudStatus(supabaseClient ? "Username profil tersimpan." : "Username profil tersimpan di perangkat ini.", "success");
+  } catch (error) {
+    console.error("Gagal menyimpan username profil:", error);
+    setCloudStatus(error?.message || String(error), "error");
   }
 });
 document.getElementById("exportJsonBtn").addEventListener("click", () => {
@@ -1175,7 +1181,7 @@ document.getElementById("importJsonInput").addEventListener("change", async (eve
     const parsed = JSON.parse(await file.text());
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed) || parsed.version !== 1) throw new Error("File bukan backup TanaTracker versi 1.");
     if (typeof parsed.username !== "string" || !["dark", "light", "auto"].includes(parsed.theme)) throw new Error("Username atau preferensi tema tidak valid.");
-    const nextUsername = parsed.username.replace(/[\u0000-\u001f\u007f]/g, "").trim().toLowerCase().slice(0, 40);
+    const nextUsername = parsed.username.replace(/[\u0000-\u001f\u007f]/g, "").trim().slice(0, 40);
     const nextTransactions = cleanImportedTransactions(parsed.transactions);
     if (!window.confirm(`Impor akan mengganti ${tx.length} transaksi lokal dengan ${nextTransactions.length} transaksi dari file. Lanjutkan?`)) return;
     const cloudUpdated = await commitImportedState(nextTransactions, nextUsername, parsed.theme);
@@ -1338,7 +1344,7 @@ async function activateSupabaseUser(user) {
   if (profileError) throw profileError;
   let canMigrateLegacyProfile = false;
   canMigrateLegacyProfile = shouldMigrateLegacy && Boolean(legacyProfileUsername);
-  profileUsername = String(profile?.username || user.user_metadata?.username || (canMigrateLegacyProfile ? legacyProfileUsername : "")).trim().toLowerCase().slice(0, 40);
+  profileUsername = String(profile?.username || user.user_metadata?.username || (canMigrateLegacyProfile ? legacyProfileUsername : "")).replace(/[\u0000-\u001f\u007f]/g, "").trim().slice(0, 40);
   if (!profile || (canMigrateLegacyProfile && !profile.username)) {
     const { error } = await supabaseClient.from("profiles").upsert({ id: user.id, username: profileUsername });
     if (error) throw error;
@@ -1433,7 +1439,7 @@ document.getElementById("loginForm").addEventListener("submit", async (event) =>
 document.getElementById("signupForm").addEventListener("submit", async (event) => {
   event.preventDefault();
   const email = document.getElementById("signupEmail").value.trim().toLowerCase();
-  const name = document.getElementById("signupName").value.replace(/[\u0000-\u001f\u007f]/g, "").trim().toLowerCase().slice(0, 40);
+  const name = document.getElementById("signupName").value.replace(/[\u0000-\u001f\u007f]/g, "").trim().slice(0, 40);
   if (supabaseClient) {
     showAuthMessage("Sedang membuat akun…");
     const password = document.getElementById("signupPassword").value;
