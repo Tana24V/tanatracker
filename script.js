@@ -239,6 +239,119 @@ function fmt(n) {
   const s = num < 0 ? "-" : "";
   return s + "Rp " + Math.round(Math.abs(num)).toLocaleString("id-ID");
 }
+const rollingNumberStates = new WeakMap();
+function animateFormattedNumber(element, targetValue, formatter) {
+  if (!element) return;
+  const target = Number(targetValue) || 0;
+  const previous = rollingNumberStates.get(element);
+  if (previous?.target === target) return;
+  const textNumber = Number((element.textContent.match(/-?\d[\d.]*/)?.[0] || "0").replace(/\./g, "")) || 0;
+  const start = previous ? previous.current : textNumber;
+  const state = { target, current: start, frame: 0 };
+  if (previous?.frame) cancelAnimationFrame(previous.frame);
+  rollingNumberStates.set(element, state);
+  const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  if (reduced || Math.abs(target - start) < 0.5) {
+    state.current = target;
+    element.textContent = formatter(target);
+    return;
+  }
+  const duration = 440;
+  const startedAt = performance.now();
+  const step = (now) => {
+    const progress = Math.min(1, (now - startedAt) / duration);
+    const eased = 1 - Math.pow(1 - progress, 3);
+    state.current = start + (target - start) * eased;
+    element.textContent = formatter(state.current);
+    if (progress < 1) state.frame = requestAnimationFrame(step);
+    else {
+      state.frame = 0;
+      state.current = target;
+      element.textContent = formatter(target);
+    }
+  };
+  state.frame = requestAnimationFrame(step);
+}
+function animateCurrency(id, value) {
+  animateFormattedNumber(document.getElementById(id), value, fmt);
+}
+function animateMonthCount(id, value) {
+  animateFormattedNumber(document.getElementById(id), value, (count) => `${Math.round(count)} Bulan`);
+}
+const overlayExitStates = new WeakMap();
+function cancelOverlayExit(overlay) {
+  const state = overlayExitStates.get(overlay);
+  if (!state) return;
+  clearTimeout(state.timer);
+  overlayExitStates.delete(overlay);
+  state.resolve();
+}
+function closeOverlayAnimated(overlay) {
+  if (!overlay) return Promise.resolve();
+  const existing = overlayExitStates.get(overlay);
+  if (existing) return existing.promise;
+  if (!overlay.classList.contains("show")) return Promise.resolve();
+  overlay.classList.add("is-leaving");
+  overlay.setAttribute("aria-hidden", "true");
+  const duration = window.matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 190;
+  let resolveExit;
+  const promise = new Promise((resolve) => { resolveExit = resolve; });
+  const state = { promise, resolve: resolveExit, timer: 0 };
+  state.timer = window.setTimeout(() => {
+    if (overlay.classList.contains("is-leaving")) {
+      overlay.classList.remove("show", "is-leaving", "has-shared-transition");
+    }
+    overlayExitStates.delete(overlay);
+    resolveExit();
+  }, duration);
+  overlayExitStates.set(overlay, state);
+  return promise;
+}
+function motionDelay(milliseconds) {
+  return new Promise((resolve) => window.setTimeout(resolve, window.matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : milliseconds));
+}
+function runSharedTransition(source, target, update) {
+  const startTransition = document.startViewTransition;
+  if (!source || !target || typeof startTransition !== "function" || window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    update();
+    return false;
+  }
+  const name = "tanatracker-shared-surface";
+  const cleanNames = () => {
+    source.style.viewTransitionName = "";
+    target.style.viewTransitionName = "";
+  };
+  try {
+    source.style.viewTransitionName = name;
+    void getComputedStyle(source).viewTransitionName;
+    const transition = startTransition.call(document, () => {
+      source.style.viewTransitionName = "none";
+      target.style.viewTransitionName = name;
+      update();
+    });
+    transition.finished.then(cleanNames, cleanNames);
+    return true;
+  } catch (error) {
+    cleanNames();
+    update();
+    return false;
+  }
+}
+function openOverlayAnimated(overlay, trigger = null) {
+  cancelOverlayExit(overlay);
+  overlay.classList.remove("is-leaving");
+  overlay.setAttribute("aria-hidden", "false");
+  const sheet = overlay.querySelector(".sheet");
+  const update = () => overlay.classList.add("show");
+  if (!sheet || !trigger) {
+    update();
+    return;
+  }
+  overlay.classList.add("has-shared-transition");
+  const shared = runSharedTransition(trigger, sheet, update);
+  if (shared) window.setTimeout(() => overlay.classList.remove("has-shared-transition"), 430);
+  else overlay.classList.remove("has-shared-transition");
+}
 function isUuid(value) {
   return typeof value === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value);
 }
@@ -487,6 +600,7 @@ function openMonthDetail(monthIdx, year) {
     .querySelectorAll(".panel")
     .forEach((p) => p.classList.remove("active"));
   document.getElementById("panelMonthDetail").classList.add("active");
+  markPanelEntering(document.getElementById("panelMonthDetail"));
   setActiveNav(3);
   document.querySelector(".bottom-nav").style.display = "none";
 }
@@ -589,16 +703,14 @@ function renderStreakSheet() {
 function openStreakSheet() {
   renderStreakSheet();
   const overlay = document.getElementById("streakOverlay");
-  overlay.classList.add("show");
-  overlay.setAttribute("aria-hidden", "false");
+  openOverlayAnimated(overlay, document.getElementById("streakOpenBtn"));
   document.getElementById("streakOpenBtn").setAttribute("aria-expanded", "true");
   document.getElementById("closeStreakSheet").focus();
 }
 function closeStreakSheet(restoreFocus = false) {
-  document.getElementById("streakOverlay").classList.remove("show");
-  document.getElementById("streakOverlay").setAttribute("aria-hidden", "true");
+  const exit = closeOverlayAnimated(document.getElementById("streakOverlay"));
   document.getElementById("streakOpenBtn").setAttribute("aria-expanded", "false");
-  if (restoreFocus) document.getElementById("streakOpenBtn").focus();
+  if (restoreFocus) exit.then(() => document.getElementById("streakOpenBtn").focus());
 }
 
 function renderCategoryList(held, total) {
@@ -633,6 +745,7 @@ function openCategoryDetail(g, total) {
   }).join("");
   document.querySelectorAll(".panel").forEach((panel) => panel.classList.remove("active"));
   document.getElementById("panelCatDetail").classList.add("active");
+  markPanelEntering(document.getElementById("panelCatDetail"));
   setActiveNav(0);
   document.querySelector(".bottom-nav").style.display = "grid";
 }document
@@ -751,7 +864,7 @@ function drawPerformanceChart(points) {
 }function renderPerformance() {
   const holdings = compute().filter((item) => item.netCost > 0.0000001);
   const total = holdings.reduce((sum, item) => sum + item.netCost, 0);
-  document.getElementById("performanceValue").textContent = fmt(total);
+  animateCurrency("performanceValue", total);
   drawPerformanceChart(filterPerformancePoints(performanceSeries(), performanceRange));
   const groups = new Map();
   holdings.forEach((item) => {
@@ -779,12 +892,12 @@ function buildReportSummary(held, total) {
   const invested = tx.filter((item) => item.type === "buy").reduce((sum, item) => sum + (Number(item.amount) || 0), 0);
   const withdrawn = tx.filter((item) => item.type === "sell").reduce((sum, item) => sum + (Number(item.amount) || 0), 0);
   const activeMonths = new Set(tx.filter((item) => item.date).map((item) => item.date.slice(0, 7))).size;
-  document.getElementById("reportInvested").textContent = fmt(invested);
-  document.getElementById("reportWithdrawn").textContent = fmt(withdrawn);
-  document.getElementById("portfolioInvested").textContent = fmt(invested);
-  document.getElementById("portfolioWithdrawn").textContent = fmt(withdrawn);
-  document.getElementById("reportMonths").textContent = `${activeMonths} Bulan`;
-  document.getElementById("reportPortfolioTotal").textContent = fmt(total);
+  animateCurrency("reportInvested", invested);
+  animateCurrency("reportWithdrawn", withdrawn);
+  animateCurrency("portfolioInvested", invested);
+  animateCurrency("portfolioWithdrawn", withdrawn);
+  animateMonthCount("reportMonths", activeMonths);
+  animateCurrency("reportPortfolioTotal", total);
   const groups = new Map();
   held.forEach((item) => {
     const key = item.cat.toLowerCase();
@@ -798,10 +911,49 @@ function buildReportSummary(held, total) {
     return `<div class="proportion-row"><div><strong>${escapeHtml(group.cat)}</strong><span>${pct.toFixed(0)}% · ${fmt(group.value)}</span></div><div class="proportion-track"><i style="width:${pct}%"></i></div></div>`;
   }).join("") : '<div class="empty">Belum ada kategori aktif.</div>';
 }
+function animateTransactionLayout(container, previousRects, shouldAnimate) {
+  if (!shouldAnimate || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  const cards = Array.from(container.querySelectorAll(".transaction-card"));
+  cards.forEach((card) => {
+    if (typeof card.animate !== "function") return;
+    const previous = previousRects.get(card.dataset.txId);
+    if (previous) {
+      const current = card.getBoundingClientRect();
+      const deltaX = previous.left - current.left;
+      const deltaY = previous.top - current.top;
+      if (Math.abs(deltaX) < 1 && Math.abs(deltaY) < 1) return;
+      card.animate([
+        { transform: `translate3d(${deltaX}px,${deltaY}px,0)`, opacity: .78 },
+        { transform: "translate3d(0,0,0)", opacity: 1 },
+      ], { duration: 250, easing: "cubic-bezier(.22,1,.36,1)" });
+    } else {
+      card.animate([
+        { transform: "translate3d(0,6px,0)", opacity: 0 },
+        { transform: "translate3d(0,0,0)", opacity: 1 },
+      ], { duration: 220, easing: "cubic-bezier(.22,1,.36,1)" });
+    }
+  });
+}
+function makeTransactionExitGhosts(container, oldCards, nextIds) {
+  if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return [];
+  const containerRect = container.getBoundingClientRect();
+  return oldCards.filter((card) => !nextIds.has(card.dataset.txId) && !card.classList.contains("is-leaving")).map((card) => {
+    const rect = card.getBoundingClientRect();
+    const ghost = card.cloneNode(true);
+    ghost.classList.add("transaction-flip-exit");
+    ghost.setAttribute("aria-hidden", "true");
+    ghost.style.left = `${rect.left - containerRect.left + container.scrollLeft}px`;
+    ghost.style.top = `${rect.top - containerRect.top + container.scrollTop}px`;
+    ghost.style.width = `${rect.width}px`;
+    ghost.style.height = `${rect.height}px`;
+    ghost.querySelectorAll("button").forEach((button) => { button.tabIndex = -1; });
+    return ghost;
+  });
+}
 function render() {
   const held = compute().filter((item) => item.netCost > 0.0000001).sort((a, b) => b.netCost - a.netCost);
   const total = held.reduce((sum, item) => sum + item.netCost, 0);
-  document.getElementById("dcValue").textContent = fmt(total);
+  animateCurrency("dcValue", total);
   document.getElementById("portfolioTxCount").textContent = `${tx.length} transaksi tercatat`;
   const currentMonth = todayStr().slice(0, 7);
   const monthChange = tx.filter((item) => (item.date || "").slice(0, 7) === currentMonth)
@@ -822,13 +974,32 @@ function render() {
     const item = tx[index];
     return (txFilterType === "all" || item.type === txFilterType) && (!query || `${item.name} ${item.cat}`.toLowerCase().includes(query));
   }).reverse();
+  const visibleSignature = indexes.map((index) => tx[index].id).join("|");
+  const oldCards = Array.from(txlist.querySelectorAll(".transaction-card"));
+  const previousRects = new Map(oldCards.map((card) => [card.dataset.txId, card.getBoundingClientRect()]));
+  const shouldAnimateTxLayout = txlist.dataset.visibleSignature !== undefined
+    && txlist.dataset.visibleSignature !== visibleSignature
+    && !txlist.closest(".panel")?.classList.contains("is-entering");
+  const nextIds = new Set(indexes.map((index) => tx[index].id));
+  const exitGhosts = shouldAnimateTxLayout ? makeTransactionExitGhosts(txlist, oldCards, nextIds) : [];
+  txlist.dataset.visibleSignature = visibleSignature;
   txlist.innerHTML = indexes.length ? indexes.map((index) => {
     const item = tx[index];
     const isBuy = item.type === "buy";
     const date = item.date ? new Date(`${item.date}T00:00:00`).toLocaleDateString("id-ID", { day: "numeric", month: "short", year: "numeric" }) : "-";
-    return `<article class="transaction-card"><div class="transaction-main"><div class="transaction-meta"><span class="tag ${isBuy ? "tag-buy" : "tag-sell"}">${isBuy ? "Beli" : "Jual"}</span><span class="transaction-category">${escapeHtml(item.cat)}</span></div><strong class="transaction-name">${escapeHtml(item.name)}</strong><time class="transaction-date">${escapeHtml(date)}</time></div><div class="transaction-side"><strong class="transaction-amount ${isBuy ? "amount-buy" : "amount-sell"}">${isBuy ? "+" : "−"}${fmt(Number(item.amount) || 0)}</strong><div class="transaction-actions"><button type="button" class="edit-btn" data-i="${index}">Edit</button><button type="button" class="delete-btn" data-i="${index}">Hapus</button></div></div></article>`;
+    return `<article class="transaction-card" data-tx-id="${escapeHtml(item.id)}"><div class="transaction-main"><div class="transaction-meta"><span class="tag ${isBuy ? "tag-buy" : "tag-sell"}">${isBuy ? "Beli" : "Jual"}</span><span class="transaction-category">${escapeHtml(item.cat)}</span></div><strong class="transaction-name">${escapeHtml(item.name)}</strong><time class="transaction-date">${escapeHtml(date)}</time></div><div class="transaction-side"><strong class="transaction-amount ${isBuy ? "amount-buy" : "amount-sell"}">${isBuy ? "+" : "−"}${fmt(Number(item.amount) || 0)}</strong><div class="transaction-actions"><button type="button" class="edit-btn" data-i="${index}">Edit</button><button type="button" class="delete-btn" data-i="${index}">Hapus</button></div></div></article>`;
   }).join("") : '<div class="empty">Belum ada transaksi yang cocok.</div>';
-  txlist.querySelectorAll(".edit-btn").forEach((button) => button.addEventListener("click", () => openEdit(Number(button.dataset.i))));
+  exitGhosts.forEach((ghost) => {
+    txlist.appendChild(ghost);
+    const animation = ghost.animate?.([
+      { opacity: .85, transform: "translate3d(0,0,0) scale(1)" },
+      { opacity: 0, transform: "translate3d(0,-4px,0) scale(.985)" },
+    ], { duration:180, easing:"cubic-bezier(.22,1,.36,1)" });
+    if (animation) animation.finished.then(() => ghost.remove(), () => ghost.remove());
+    else ghost.remove();
+  });
+  animateTransactionLayout(txlist, previousRects, shouldAnimateTxLayout);
+  txlist.querySelectorAll(".edit-btn").forEach((button) => button.addEventListener("click", () => openEdit(Number(button.dataset.i), button)));
   txlist.querySelectorAll(".delete-btn").forEach((button) => button.addEventListener("click", () => {
     const index = Number(button.dataset.i);
     if (!Number.isInteger(index) || !tx[index]) return;
@@ -845,15 +1016,13 @@ function openDetail(h, total) {
   document.getElementById("dCost").textContent = fmt(h.netCost);
   document.getElementById("dCount").textContent = h.buyCount + "x";
   document.getElementById("dPct").textContent = pct.toFixed(1) + "%";
-  document.getElementById("overlay").classList.add("show");
+  openOverlayAnimated(document.getElementById("overlay"));
 }
 document
   .getElementById("closeSheet")
-  .addEventListener("click", () =>
-    document.getElementById("overlay").classList.remove("show"),
-  );
+  .addEventListener("click", () => { void closeOverlayAnimated(document.getElementById("overlay")); });
 document.getElementById("overlay").addEventListener("click", (e) => {
-  if (e.target.id === "overlay") e.target.classList.remove("show");
+  if (e.target.id === "overlay") void closeOverlayAnimated(e.currentTarget);
 });
 
 function setMode(m) {
@@ -916,7 +1085,7 @@ document
   .getElementById("eBtnSell")
   .addEventListener("click", () => setEMode("sell"));
 
-function openEdit(i) {
+function openEdit(i, trigger = null) {
   editingIndex = i;
   const t = tx[i];
   const eCatEl = document.getElementById("eCat");
@@ -940,23 +1109,22 @@ function openEdit(i) {
   document.getElementById("eDate").value = t.date || todayStr();
   document.getElementById("eAmount").value = t.amount;
   setEMode(t.type);
-  document.getElementById("editOverlay").classList.add("show");
+  openOverlayAnimated(document.getElementById("editOverlay"), trigger);
 }
 function openDeleteConfirmation(index, source, returnFocus) {
   if (!Number.isInteger(index) || !tx[index]) return;
   pendingDelete = { index, source, returnFocus };
   document.getElementById("deleteConfirmMessage").textContent = `Hapus transaksi “${tx[index].name}”? Catatan ini tidak dapat dipulihkan.`;
   const overlay = document.getElementById("deleteConfirmOverlay");
-  overlay.classList.add("show");
-  overlay.setAttribute("aria-hidden", "false");
+  openOverlayAnimated(overlay, returnFocus);
   document.getElementById("cancelDeleteConfirm").focus();
 }
 function closeDeleteConfirmation(restoreFocus = false) {
   const opener = pendingDelete?.returnFocus;
-  document.getElementById("deleteConfirmOverlay").classList.remove("show");
-  document.getElementById("deleteConfirmOverlay").setAttribute("aria-hidden", "true");
+  const exit = closeOverlayAnimated(document.getElementById("deleteConfirmOverlay"));
   pendingDelete = null;
-  if (restoreFocus && opener?.isConnected) opener.focus();
+  if (restoreFocus && opener?.isConnected) exit.then(() => opener.focus());
+  return exit;
 }
 async function confirmDeleteTransaction() {
   if (!pendingDelete || !tx[pendingDelete.index]) {
@@ -965,13 +1133,21 @@ async function confirmDeleteTransaction() {
   }
   const { index, source } = pendingDelete;
   const deletedId = tx[index].id;
-  tx.splice(index, 1);
-  closeDeleteConfirmation();
+  const txlist = document.getElementById("txlist");
+  const card = txlist.querySelector(`.transaction-card[data-tx-id="${deletedId}"]`);
+  if (card) card.classList.add("is-leaving");
+  txlist.classList.add("is-exit-pending");
+  const confirmExit = closeDeleteConfirmation();
+  const editExit = source === "edit" ? closeOverlayAnimated(document.getElementById("editOverlay")) : Promise.resolve();
+  await Promise.all([confirmExit, editExit, motionDelay(180)]);
+  txlist.classList.remove("is-exit-pending");
+  const currentIndex = tx.findIndex((item) => item.id === deletedId);
+  if (currentIndex < 0) return;
+  tx.splice(currentIndex, 1);
   render();
   await deleteTransactionFromCloud(deletedId);
   save();
   if (source === "edit") {
-    document.getElementById("editOverlay").classList.remove("show");
     editingIndex = null;
   }
   document.getElementById("txSearch").focus();
@@ -996,7 +1172,7 @@ document.getElementById("saveEdit").addEventListener("click", () => {
   };
   save();
   render();
-  document.getElementById("editOverlay").classList.remove("show");
+  void closeOverlayAnimated(document.getElementById("editOverlay"));
   editingIndex = null;
 });
 document.getElementById("deleteEdit").addEventListener("click", (event) => {
@@ -1004,29 +1180,63 @@ document.getElementById("deleteEdit").addEventListener("click", (event) => {
   openDeleteConfirmation(editingIndex, "edit", event.currentTarget);
 });
 document.getElementById("cancelEdit").addEventListener("click", () => {
-  document.getElementById("editOverlay").classList.remove("show");
+  void closeOverlayAnimated(document.getElementById("editOverlay"));
   editingIndex = null;
 });
 document.getElementById("editOverlay").addEventListener("click", (e) => {
   if (e.target.id === "editOverlay") {
-    e.target.classList.remove("show");
+    void closeOverlayAnimated(e.currentTarget);
     editingIndex = null;
   }
 });
 
 function showPerformanceView() {
   if (!beginPanelTransition()) return;
-  document.querySelectorAll(".panel").forEach((panel) => panel.classList.remove("active"));
-  document.getElementById("panelPerformance").classList.add("active");
-  document.querySelector(".bottom-nav").style.display = "grid";
-  setActiveNav(0);
-  ["tabBtnPortfolio"].forEach((id) => document.getElementById(id).classList.add("active"));
-  ["tabBtnTx", "tabBtnAdd", "tabBtnReport"].forEach((id) => document.getElementById(id).classList.remove("active"));
-  renderPerformance();
+  const updateView = () => {
+    document.querySelectorAll(".panel").forEach((panel) => panel.classList.remove("active"));
+    document.getElementById("panelPerformance").classList.add("active");
+    document.querySelector(".bottom-nav").style.display = "grid";
+    setActiveNav(0);
+    ["tabBtnPortfolio"].forEach((id) => document.getElementById(id).classList.add("active"));
+    ["tabBtnTx", "tabBtnAdd", "tabBtnReport"].forEach((id) => document.getElementById(id).classList.remove("active"));
+    renderPerformance();
+    markPanelEntering(document.getElementById("panelPerformance"));
+  };
+  runSharedTransition(document.getElementById("openPerformanceBtn"), document.querySelector("#panelPerformance .performance-card"), updateView);
 }
 function setActiveNav(index) {
   const nav = document.querySelector(".bottom-nav");
   nav.dataset.activeNav = ["portfolio", "tx", "add", "report"][index] || "profile";
+  const activeButton = nav.querySelectorAll(".nav-item")[index];
+  if (!activeButton) return;
+  const navRect = nav.getBoundingClientRect();
+  const buttonRect = activeButton.getBoundingClientRect();
+  nav.style.setProperty("--nav-x", `${buttonRect.left - navRect.left - nav.clientLeft}px`);
+  nav.style.setProperty("--nav-width", `${buttonRect.width}px`);
+}
+let navMeasureFrame = 0;
+window.addEventListener("resize", () => {
+  if (navMeasureFrame) cancelAnimationFrame(navMeasureFrame);
+  navMeasureFrame = requestAnimationFrame(() => {
+    navMeasureFrame = 0;
+    const active = document.querySelector(".bottom-nav")?.dataset.activeNav;
+    setActiveNav(["portfolio", "tx", "add", "report"].indexOf(active));
+  });
+});
+const panelStaggerTimers = new WeakMap();
+function markPanelEntering(panel) {
+  const oldTimer = panelStaggerTimers.get(panel);
+  if (oldTimer) clearTimeout(oldTimer);
+  const items = Array.from(panel.querySelectorAll(".report-stat,.composition-card,.transaction-card,.performance-asset"));
+  items.forEach((item, index) => item.style.setProperty("--enter-delay", `${Math.min(index * 32, 240)}ms`));
+  if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    panel.classList.remove("is-entering");
+    return;
+  }
+  panel.classList.remove("is-entering");
+  void panel.offsetWidth;
+  panel.classList.add("is-entering");
+  panelStaggerTimers.set(panel, window.setTimeout(() => panel.classList.remove("is-entering"), 560));
 }
 let panelTransitionLocked = false;
 let panelTransitionTimer = null;
@@ -1044,17 +1254,18 @@ function beginPanelTransition(force = false) {
 }
 function showTab(name, forceTransition = false) {
   if (!beginPanelTransition(forceTransition)) return;
+  document.querySelector(".bottom-nav").style.display = "grid";
   const ids = { portfolio: "panelPortfolio", tx: "panelTx", add: "panelAdd", report: "panelReport", profile: "panelProfile" };
   const btns = { portfolio: "tabBtnPortfolio", tx: "tabBtnTx", add: "tabBtnAdd", report: "tabBtnReport" };
   Object.keys(ids).forEach((key) => {
     document.getElementById(ids[key]).classList.toggle("active", key === name);
     if (btns[key]) document.getElementById(btns[key]).classList.toggle("active", key === name);
   });
+  if (ids[name]) markPanelEntering(document.getElementById(ids[name]));
   const navIndex = { portfolio: 0, tx: 1, add: 2, report: 3 }[name];
   setActiveNav(navIndex === undefined ? 4 : navIndex);
   if (name === "profile") Object.values(btns).forEach((id) => document.getElementById(id).classList.remove("active"));
   ["panelCatDetail", "panelMonthDetail", "panelPerformance"].forEach((id) => document.getElementById(id).classList.remove("active"));
-  document.querySelector(".bottom-nav").style.display = "grid";
 }
 document.getElementById("tabBtnPortfolio").addEventListener("click", () => showTab("portfolio"));
 document.getElementById("tabBtnTx").addEventListener("click", () => showTab("tx"));
@@ -1249,6 +1460,7 @@ document.addEventListener("keydown", (event) => {
 document.getElementById("txdate").value = todayStr();
 updateProfileNameInput();
 updateProfileIdentity();
+setActiveNav(0);
 render();
 
 // Local demo auth adapter. Replace these handlers with Supabase Auth calls when configured.
@@ -1297,9 +1509,7 @@ function setAuthMode(nextMode) {
   document.getElementById("authSubtitle").textContent = titles[nextMode][1];
 }
 function closeAuthOverlay() {
-  const overlay = document.getElementById("authOverlay");
-  overlay.classList.remove("show");
-  overlay.setAttribute("aria-hidden", "true");
+  void closeOverlayAnimated(document.getElementById("authOverlay"));
 }
 function readDemoAccount() {
   try { return JSON.parse(localStorage.getItem(AUTH_ACCOUNT_KEY) || "null"); }
@@ -1307,8 +1517,12 @@ function readDemoAccount() {
 }
 function setAuthOverlayOpen(isOpen) {
   const overlay = document.getElementById("authOverlay");
-  overlay.classList.toggle("show", isOpen);
-  overlay.setAttribute("aria-hidden", String(!isOpen));
+  if (isOpen) {
+    cancelOverlayExit(overlay);
+    overlay.classList.remove("is-leaving");
+    overlay.classList.add("show");
+    overlay.setAttribute("aria-hidden", "false");
+  } else void closeOverlayAnimated(overlay);
 }
 async function activateSupabaseUser(user) {
   if (!user?.id) throw new Error("Sesi Supabase tidak memiliki ID user.");

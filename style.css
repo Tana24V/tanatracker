@@ -1665,10 +1665,7 @@ canvas[hidden] {
 }
 .bottom-nav { padding:8px; gap:6px; }
 .bottom-nav { isolation:isolate; }
-.nav-indicator { position:absolute;z-index:0;top:8px;bottom:8px;left:8px;width:calc(25% - 10.5px);border-radius:999px;background:var(--accent-soft);box-shadow:inset 0 1px 0 rgba(255,255,255,.2),0 5px 18px var(--accent-glow);transition:transform 460ms cubic-bezier(.22,1,.36,1),opacity 250ms cubic-bezier(.22,1,.36,1);pointer-events:none; }
-.bottom-nav[data-active-nav="tx"] .nav-indicator { transform:translateX(calc(100% + 6px)); }
-.bottom-nav[data-active-nav="add"] .nav-indicator { transform:translateX(calc(200% + 12px)); }
-.bottom-nav[data-active-nav="report"] .nav-indicator { transform:translateX(calc(300% + 18px)); }
+.nav-indicator { position:absolute;z-index:0;top:8px;bottom:8px;left:0;width:var(--nav-width,calc(25% - 10.5px));border-radius:999px;background:var(--accent-soft);box-shadow:inset 0 1px 0 rgba(255,255,255,.2),0 5px 18px var(--accent-glow);transform:translate3d(var(--nav-x,0px),0,0);transition:transform 360ms cubic-bezier(.22,1,.36,1),width 360ms cubic-bezier(.22,1,.36,1),opacity 250ms cubic-bezier(.22,1,.36,1);pointer-events:none; }
 .bottom-nav[data-active-nav="profile"] .nav-indicator { opacity:0; }
 .nav-item { position:relative;z-index:1;background:transparent!important;transition:background-color 360ms cubic-bezier(.22,1,.36,1),color 360ms cubic-bezier(.22,1,.36,1),box-shadow 360ms cubic-bezier(.22,1,.36,1),transform 360ms cubic-bezier(.22,1,.36,1); }
 .nav-item.active { box-shadow:none; }
@@ -1695,6 +1692,17 @@ input,select,textarea {
 .transaction-form { background:rgba(255,255,255,.9); }
 :root[data-theme="dark"] .transaction-form { background:rgba(14,20,18,.9); }
 .panel.active { animation:panel-glide 380ms cubic-bezier(.22,1,.36,1) both; }
+.panel.is-entering .report-stat,
+.panel.is-entering .composition-card,
+.panel.is-entering .transaction-card,
+.panel.is-entering .performance-asset {
+  animation:panel-item-in 280ms cubic-bezier(.22,1,.36,1) both;
+  animation-delay:var(--enter-delay,0ms);
+}
+@keyframes panel-item-in {
+  from { opacity:0;transform:translate3d(0,7px,0); }
+  to { opacity:1;transform:translate3d(0,0,0); }
+}
 @keyframes panel-glide {
   from { opacity:0; transform:translateY(9px) scale(.992); }
   to { opacity:1; transform:translateY(0) scale(1); }
@@ -2103,16 +2111,27 @@ button {
   .panel.active { animation-duration:240ms; }
   .sheet { transition-duration:300ms; }
   .overlay.show .sheet { will-change:transform,opacity; }
-  .bottom-nav { gap:2px;padding:5px; }
+  .bottom-nav {
+    gap:2px;
+    padding:5px;
+    border-radius:999px;
+    overflow:hidden;
+    isolation:isolate;
+  }
   .nav-indicator {
     top:5px;
     bottom:5px;
-    left:5px;
-    width:calc(25% - 4.5px);
+    left:0;
+    width:var(--nav-width,calc(25% - 4px));
+    border-radius:999px;
+    background:var(--accent-soft);
+    mix-blend-mode:normal;
   }
-  .bottom-nav[data-active-nav="tx"] .nav-indicator { transform:translateX(calc(100% + 2px)); }
-  .bottom-nav[data-active-nav="add"] .nav-indicator { transform:translateX(calc(200% + 4px)); }
-  .bottom-nav[data-active-nav="report"] .nav-indicator { transform:translateX(calc(300% + 6px)); }
+  .bottom-nav .nav-item:focus-visible {
+    border-radius:999px;
+    outline:2px solid var(--accent);
+    outline-offset:-2px;
+  }
   .profile-action-btn,.profile-import-label,#logoutBtn {
     -webkit-tap-highlight-color:transparent;
   }
@@ -2127,6 +2146,13 @@ button {
     outline:2px solid var(--accent);
     outline-offset:2px;
   }
+  button,a,[role="button"],[role="tab"],[role="option"],.profile-import-label {
+    -webkit-tap-highlight-color:transparent;
+    mix-blend-mode:normal;
+  }
+  button:focus-visible,a:focus-visible,[role="button"]:focus-visible,[role="tab"]:focus-visible {
+    border-radius:inherit;
+  }
   .app-shell button:active,
   .overlay button:active,
   .auth-overlay button:active,
@@ -2138,4 +2164,62 @@ button {
   .app-shell .profile-action-btn:active,.app-shell .profile-import-label:active {
     transition-property:transform,background-color,border-color,color!important;
   }
+}
+
+/* Shared view morphs and short exit states. */
+::view-transition-group(tanatracker-shared-surface) {
+  animation-duration:360ms;
+  animation-timing-function:cubic-bezier(.22,1,.36,1);
+  border-radius:26px;
+  overflow:clip;
+}
+::view-transition-old(tanatracker-shared-surface),
+::view-transition-new(tanatracker-shared-surface) {
+  animation-duration:360ms;
+  animation-timing-function:cubic-bezier(.22,1,.36,1);
+}
+.overlay.show.is-leaving {
+  visibility:visible;
+  opacity:0;
+  pointer-events:none;
+  transition:opacity 190ms cubic-bezier(.22,1,.36,1),visibility 0s linear 200ms,-webkit-backdrop-filter 190ms cubic-bezier(.22,1,.36,1),backdrop-filter 190ms cubic-bezier(.22,1,.36,1);
+}
+.overlay.show.is-leaving .sheet {
+  opacity:0;
+  transform:translate3d(0,10px,0) scale(.99);
+  transition-duration:180ms;
+}
+.overlay.has-shared-transition .sheet { transition:none!important;animation:none!important; }
+.auth-overlay.show.is-leaving {
+  opacity:0;
+  visibility:visible;
+  pointer-events:none;
+  transition:opacity 190ms cubic-bezier(.22,1,.36,1),visibility 0s linear 200ms,backdrop-filter 190ms cubic-bezier(.22,1,.36,1),-webkit-backdrop-filter 190ms cubic-bezier(.22,1,.36,1);
+}
+.auth-overlay.show.is-leaving .auth-card {
+  opacity:0;
+  transform:translate3d(0,8px,0) scale(.99);
+  transition-duration:180ms;
+}
+.transaction-card.is-leaving {
+  pointer-events:none;
+  animation:transaction-exit 180ms cubic-bezier(.22,1,.36,1) both;
+}
+@keyframes transaction-exit {
+  to { opacity:0;transform:translate3d(0,-4px,0) scale(.985); }
+}
+#txlist.is-exit-pending { pointer-events:none; }
+#txlist { position:relative; }
+.transaction-flip-exit { position:absolute;z-index:3;pointer-events:none;will-change:transform,opacity; }
+@media(max-width:620px) {
+  .bottom-nav { border-radius:999px;overflow:hidden; }
+  .nav-indicator { border-radius:999px; }
+  ::view-transition-group(tanatracker-shared-surface) { border-radius:22px; }
+}
+@media(prefers-reduced-motion:reduce) {
+  ::view-transition-group(tanatracker-shared-surface),
+  ::view-transition-old(tanatracker-shared-surface),
+  ::view-transition-new(tanatracker-shared-surface) { animation:none!important; }
+  .overlay.show.is-leaving .sheet,.auth-overlay.show.is-leaving .auth-card { transform:none!important; }
+  .transaction-card.is-leaving { animation:none!important;opacity:0; }
 }
