@@ -886,14 +886,91 @@ label {
   box-shadow: var(--shadow-card);
 }
 
-.report-mobile-head {
-  display: none;
-}
-
 .report-table {
   width: 100%;
   border-collapse: collapse;
   font-size: 0.82rem;
+}
+
+#panelReport .report-table thead,
+#panelReport .report-table thead tr,
+#panelReport .report-table thead th {
+  display: none !important;
+}
+
+#reportMobileHead.report-mobile-head {
+  display: grid;
+  grid-template-columns: calc(24% - 6px) calc(37% - 6px) 39%;
+  gap: 6px;
+  width: 100%;
+  min-width: 0;
+  margin-bottom: 10px;
+  box-sizing: border-box;
+  align-items: stretch;
+  font-variant-numeric: tabular-nums;
+}
+
+#reportMobileHead .report-mobile-card {
+  min-width: 0;
+  min-height: 38px;
+  box-sizing: border-box;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--surface) 94%, var(--muted) 6%);
+  color: var(--text);
+  padding: 6px 10px;
+  font-size: 0.76rem;
+  line-height: 1.2;
+}
+
+#reportMobileHead .report-mobile-month {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  text-align: left;
+  font-weight: 700;
+  color: var(--muted);
+}
+
+#reportMobileHead .report-mobile-buy {
+  border-color: color-mix(in srgb, var(--accent) 32%, var(--border));
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  color: var(--accent);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+}
+
+#reportMobileHead .report-mobile-sell {
+  border-color: color-mix(in srgb, var(--border) 82%, var(--muted));
+  background: var(--surface-raised);
+  color: var(--muted);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+}
+
+@media screen {
+  .report-table { table-layout: fixed; }
+  .report-table col.report-col-month { width: 24%; }
+  .report-table col.report-col-buy-count { width: 14%; }
+  .report-table col.report-col-buy-total { width: 23%; }
+  .report-table col.report-col-sell-count { width: 14%; }
+  .report-table col.report-col-sell-total { width: 25%; }
+  .report-table td:not(:first-child),
+  .report-table .report-total td {
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+@media screen and (max-width: 620px) {
+  #panelReport .report-table th,
+  #panelReport .report-table td {
+    padding: 9px 7px;
+  }
 }
 
 .report-table th,
@@ -1272,16 +1349,16 @@ canvas[hidden] {
 
 /* Mobile Responsive */
 @media (max-width: 620px) {
+  .report-mobile-head {
+    min-width: 560px;
+  }
+
   .report-table {
     width: 100%;
-    min-width: 600px;
+    min-width: 560px;
     table-layout: fixed;
     font-variant-numeric: tabular-nums;
   }
-
-  .report-table col.report-col-month { width: 22%; }
-  .report-table col.report-col-count { width: 16%; }
-  .report-table col.report-col-total { width: 23%; }
 
   .app-shell {
     width: 100%;
@@ -1478,6 +1555,22 @@ canvas[hidden] {
 
   .report-table {
     font-size: 0.78rem;
+  }
+
+  .report-mobile-head {
+    display: none !important;
+  }
+
+  #panelReport .report-table thead {
+    display: table-header-group !important;
+  }
+
+  #panelReport .report-table thead tr {
+    display: table-row !important;
+  }
+
+  #panelReport .report-table thead th {
+    display: table-cell !important;
   }
 
   .report-table th,
@@ -2339,84 +2432,17 @@ button {
   .transaction-card.is-leaving { animation:none!important;opacity:0; }
 }
 
-@media (max-width: 620px) {
-  #panelReport .report-table thead,
-  #panelReport .report-table thead tr,
-  #panelReport .report-table thead th {
-    display: none !important;
+@media screen {
+  #reportMobileHead .report-mobile-sell {
+    border-color: color-mix(in srgb, var(--danger) 36%, var(--border));
+    background: color-mix(in srgb, var(--danger) 13%, var(--surface));
+    color: var(--danger);
   }
 
-  #panelReport #reportMobileHead.report-mobile-head {
-    display: grid;
-    grid-template-columns: minmax(76px, 0.9fr) minmax(0, 1.55fr) minmax(0, 1.55fr);
-    gap: 8px;
-    width: 100%;
-    min-width: 0;
-    margin-bottom: 10px;
-    box-sizing: border-box;
-    align-items: stretch;
-    font-variant-numeric: tabular-nums;
-  }
-
-  #panelReport #reportMobileHead .report-mobile-card {
-    min-width: 0;
-    min-height: 64px;
-    box-sizing: border-box;
-    border-radius: 14px;
-    border: 1px solid var(--border);
-    background: color-mix(in srgb, var(--surface) 94%, var(--muted) 6%);
-    font-size: 0.75rem;
-    line-height: 1.2;
-  }
-
-  #panelReport #reportMobileHead .report-mobile-month {
-    display: flex;
-    justify-content: flex-start;
-    align-items: center;
-    padding-left: 10px;
-    text-align: left;
-  }
-
-  #panelReport #reportMobileHead .report-mobile-group {
-    display: flex;
-    flex-direction: column;
-    justify-content: center;
-    gap: 6px;
-    padding: 7px 6px;
-    text-align: center;
-  }
-
-  #panelReport #reportMobileHead .report-mobile-buy {
-    border-color: color-mix(in srgb, var(--accent) 32%, var(--border));
-    background: color-mix(in srgb, var(--accent) 13%, var(--surface));
-    color: var(--accent);
-  }
-
-  #panelReport #reportMobileHead .report-mobile-sell {
-    border-color: color-mix(in srgb, var(--border) 82%, var(--muted));
-    background: color-mix(in srgb, var(--surface) 86%, var(--muted) 14%);
-    color: var(--muted);
-  }
-
-  #panelReport #reportMobileHead .report-mobile-sub {
-    display: grid;
-    grid-template-columns: 1fr 1.35fr;
-    gap: 6px;
-    font-variant-numeric: tabular-nums;
-    font-size: 0.65rem;
-    font-weight: 600;
-  }
-
-  #panelReport #reportMobileHead .report-mobile-sub > span {
-    padding: 3px 5px;
-    border: 1px solid color-mix(in srgb, currentColor 18%, transparent);
-    border-radius: 999px;
-    background: color-mix(in srgb, currentColor 7%, transparent);
-  }
-
-  #panelReport .table-scroll {
-    border: 1px solid var(--border);
-    border-radius: 18px;
-    overflow-x: auto;
+  #panelReport .report-table th:nth-child(1),
+  #panelReport .report-table td:nth-child(1),
+  #panelReport .report-table th:nth-child(3),
+  #panelReport .report-table td:nth-child(3) {
+    border-right: 1px solid var(--border);
   }
 }

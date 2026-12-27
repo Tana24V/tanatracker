@@ -514,11 +514,11 @@ function buildReport() {
   const rows = monthData.map((d, i) => `<tr class="report-row" data-month="${i}"><td>${MONTH_FULL[i + 1]}</td><td>${d.buyCount}x</td><td>${fmt(d.buyTotal)}</td><td>${d.sellCount}x</td><td>${fmt(d.sellTotal)}</td></tr>`).join("");
   const mobileHead = document.getElementById("reportMobileHead");
   if (mobileHead) {
-    mobileHead.innerHTML = `<div class="report-mobile-month report-mobile-card" role="columnheader">Bulan</div><div class="report-mobile-group report-mobile-buy report-mobile-card" role="columnheader" aria-label="Beli: Jumlah dan Total"><strong>Beli</strong><span class="report-mobile-sub"><span>Jumlah</span><span>Total</span></span></div><div class="report-mobile-group report-mobile-sell report-mobile-card" role="columnheader" aria-label="Jual: Jumlah dan Total"><strong>Jual</strong><span class="report-mobile-sub"><span>Jumlah</span><span>Total</span></span></div>`;
+    mobileHead.innerHTML = `<div class="report-mobile-month report-mobile-card" role="columnheader">Bulan</div><div class="report-mobile-buy report-mobile-card" role="columnheader">Beli</div><div class="report-mobile-sell report-mobile-card" role="columnheader">Jual</div>`;
   } else {
     console.error("Elemen #reportMobileHead tidak ditemukan; header kartu laporan mobile tidak dapat dirender.");
   }
-  document.getElementById("reportTable").innerHTML = `<colgroup><col class="report-col-month"><col class="report-col-count"><col class="report-col-total"><col class="report-col-count"><col class="report-col-total"></colgroup><thead><tr><th rowspan="2">Bulan</th><th colspan="2">Beli</th><th colspan="2">Jual</th></tr><tr><th>Jumlah</th><th>Total</th><th>Jumlah</th><th>Total</th></tr></thead><tbody>${rows}<tr class="report-total"><td>Total ${reportYear}</td><td>${totals.buyCount}x</td><td>${fmt(totals.buyTotal)}</td><td>${totals.sellCount}x</td><td>${fmt(totals.sellTotal)}</td></tr></tbody>`;
+  document.getElementById("reportTable").innerHTML = `<colgroup><col class="report-col-month"><col class="report-col-buy-count"><col class="report-col-buy-total"><col class="report-col-sell-count"><col class="report-col-sell-total"></colgroup><thead><tr><th rowspan="2">Bulan</th><th colspan="2">Beli</th><th colspan="2">Jual</th></tr><tr><th>Jumlah</th><th>Total</th><th>Jumlah</th><th>Total</th></tr></thead><tbody>${rows}<tr class="report-total"><td>Total ${reportYear}</td><td>${totals.buyCount}x</td><td>${fmt(totals.buyTotal)}</td><td>${totals.sellCount}x</td><td>${fmt(totals.sellTotal)}</td></tr></tbody>`;
   document.querySelectorAll(".report-row").forEach((row) => row.addEventListener("click", () => openMonthDetail(parseInt(row.dataset.month, 10), reportYear)));
   buildPrintDetail(monthData, totals);
 }
