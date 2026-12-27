@@ -2446,3 +2446,25 @@ button {
     border-right: 1px solid var(--border);
   }
 }
+
+@media screen and (max-width: 620px) {
+  #panelReport #reportMobileHead.report-mobile-head {
+    grid-template-columns: calc(24% - 6px) calc(37% - 6px) 39%;
+    gap: 6px;
+    width: 100%;
+    min-width: 0;
+    overflow: visible;
+  }
+
+  #panelReport .report-table {
+    width: 100%;
+    min-width: 0;
+    table-layout: fixed;
+  }
+
+  #panelReport .report-table th,
+  #panelReport .report-table td {
+    padding: 8px 5px;
+    font-size: 0.73rem;
+  }
+}
