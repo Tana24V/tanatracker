@@ -2468,3 +2468,34 @@ button {
     font-size: 0.73rem;
   }
 }
+
+@media screen and (max-width: 620px) {
+  #panelReport,
+  #panelReport .table-scroll,
+  #panelReport #reportMobileHead {
+    overflow-x: clip;
+    max-width: 100%;
+    box-sizing: border-box;
+  }
+
+  #panelReport #reportMobileHead.report-mobile-head {
+    grid-template-columns: minmax(0, 0.85fr) minmax(0, 1.57fr) minmax(0, 1.57fr);
+    gap: 6px;
+  }
+
+  #panelReport #reportMobileHead > * {
+    min-width: 0;
+  }
+
+  #panelReport .report-table {
+    min-width: 0 !important;
+    width: 100% !important;
+    table-layout: fixed;
+  }
+
+  #panelReport .report-table th,
+  #panelReport .report-table td {
+    padding: 8px 4px;
+    font-size: 0.7rem;
+  }
+}
