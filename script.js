@@ -844,7 +844,7 @@ function drawPerformanceChart(points) {
   const borderColor = styles.getPropertyValue("--border").trim() || "rgba(255,255,255,0.12)";
   const context = canvas.getContext("2d");
   const gradient = context.createLinearGradient(0, 0, 0, 260);
-  gradient.addColorStop(0, fillColor + "55");
+  gradient.addColorStop(0, fillColor + "22");
   gradient.addColorStop(1, fillColor + "00");
   const data = {
     labels: points.map((point) => point.date),
