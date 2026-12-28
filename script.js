@@ -9,11 +9,12 @@ const supabaseConfigured = supabaseSettingsProvided && Boolean(window.supabase?.
 const supabaseClient = supabaseConfigured ? window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY) : null;
 let currentSupabaseUser = null;
 const themeMedia = window.matchMedia("(prefers-color-scheme: dark)");
-let themeMode = "auto";
+let themeMode = "system";
 let profileUsername = "";
 try {
   const storedTheme = localStorage.getItem(THEME_KEY);
-  if (["dark", "light", "auto"].includes(storedTheme)) themeMode = storedTheme;
+  if (["dark", "light", "system"].includes(storedTheme)) themeMode = storedTheme;
+  else if (storedTheme === "auto") themeMode = "system";
   const storedUsername = localStorage.getItem(PROFILE_KEY);
   if (typeof storedUsername === "string") profileUsername = storedUsername.slice(0, 40);
 } catch (e) {}
@@ -22,10 +23,19 @@ function syncThemeChart() {
   else if (document.getElementById("panelPerformance").classList.contains("active")) renderPerformance();
 }
 function applyTheme(mode, persist = false, refreshChart = true) {
+  if (mode === "auto") mode = "system";
+  if (!["dark", "light", "system"].includes(mode)) mode = "system";
   themeMode = mode;
-  const effectiveTheme = mode === "auto" ? (themeMedia.matches ? "dark" : "light") : mode;
+  const effectiveTheme = mode === "system" ? (themeMedia.matches ? "dark" : "light") : mode;
   document.documentElement.dataset.theme = effectiveTheme;
   document.documentElement.dataset.themeMode = mode;
+  document.body.dataset.theme = effectiveTheme;
+  document.body.dataset.themeMode = mode;
+  const themeColorMeta = document.querySelector('meta[name="theme-color"]');
+  if (themeColorMeta) themeColorMeta.setAttribute("content", effectiveTheme === "dark" ? "#070809" : "#f1f3f2");
+  const labels = { light: "Terang", dark: "Gelap", system: "Otomatis" };
+  const status = document.getElementById("themeStatusLabel");
+  if (status) status.textContent = labels[mode];
   document.querySelectorAll("[data-theme-mode]").forEach((button) => {
     button.setAttribute("aria-pressed", String(button.dataset.themeMode === mode));
   });
@@ -39,10 +49,17 @@ document.querySelectorAll("[data-theme-mode]").forEach((button) => {
   button.addEventListener("click", () => applyTheme(button.dataset.themeMode, true));
 });
 const handleSystemThemeChange = () => {
-  if (themeMode === "auto") applyTheme("auto");
+  if (themeMode === "system") applyTheme("system");
 };
 if (themeMedia.addEventListener) themeMedia.addEventListener("change", handleSystemThemeChange);
 else themeMedia.addListener(handleSystemThemeChange);
+if (window.isSecureContext && window.location.protocol !== "file:" && "serviceWorker" in navigator) {
+  window.addEventListener("load", () => {
+    navigator.serviceWorker.register("./sw.js").catch((error) => {
+      console.warn("Service worker tidak berhasil didaftarkan.", error);
+    });
+  }, { once: true });
+}
 const KEY = "tanatracker-tx";
 let tx = [];
 try {
@@ -1399,11 +1416,11 @@ document.getElementById("importJsonInput").addEventListener("change", async (eve
     if (file.size > 10 * 1024 * 1024) throw new Error("Ukuran file backup melebihi batas 10 MB.");
     const parsed = JSON.parse(await file.text());
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed) || parsed.version !== 1) throw new Error("File bukan backup TanaTracker versi 1.");
-    if (typeof parsed.username !== "string" || !["dark", "light", "auto"].includes(parsed.theme)) throw new Error("Username atau preferensi tema tidak valid.");
+    if (typeof parsed.username !== "string" || !["dark", "light", "system", "auto"].includes(parsed.theme)) throw new Error("Username atau preferensi tema tidak valid.");
     const nextUsername = parsed.username.replace(/[\u0000-\u001f\u007f]/g, "").trim().slice(0, 40);
     const nextTransactions = cleanImportedTransactions(parsed.transactions);
     if (!window.confirm(`Impor akan mengganti ${tx.length} transaksi lokal dengan ${nextTransactions.length} transaksi dari file. Lanjutkan?`)) return;
-    const cloudUpdated = await commitImportedState(nextTransactions, nextUsername, parsed.theme);
+    const cloudUpdated = await commitImportedState(nextTransactions, nextUsername, parsed.theme === "auto" ? "system" : parsed.theme);
     alert(cloudUpdated ? "Backup berhasil diimpor." : "Backup dipulihkan di perangkat ini, tetapi sinkronisasi Supabase gagal. Periksa status sinkronisasi di Profil.");
   } catch (error) {
     alert(`Backup tidak diterapkan: ${error.message || "file tidak dapat dibaca"}`);
@@ -1424,7 +1441,7 @@ document.getElementById("resetDataBtn").addEventListener("click", async () => {
   }
   tx = [];
   profileUsername = "";
-  applyTheme("auto");
+  applyTheme("system");
   updateProfileNameInput();
   updateProfileIdentity();
   render();
@@ -1461,9 +1478,31 @@ document.getElementById("confirmDeleteTransaction").addEventListener("click", co
 document.getElementById("deleteConfirmOverlay").addEventListener("click", (event) => {
   if (event.target.id === "deleteConfirmOverlay") closeDeleteConfirmation(true);
 });
+const themePickerOverlay = document.getElementById("themePickerOverlay");
+const closeThemePicker = (restoreFocus = false) => {
+  themePickerOverlay.classList.remove("show");
+  themePickerOverlay.setAttribute("aria-hidden", "true");
+  if (restoreFocus) document.getElementById("openThemePicker").focus();
+};
+document.getElementById("openThemePicker").addEventListener("click", () => {
+  themePickerOverlay.classList.add("show");
+  themePickerOverlay.setAttribute("aria-hidden", "false");
+  themePickerOverlay.querySelector('[data-theme-mode="' + themeMode + '"]').focus();
+});
+document.getElementById("cancelThemePicker").addEventListener("click", () => closeThemePicker(true));
+themePickerOverlay.addEventListener("click", (event) => {
+  if (event.target === themePickerOverlay) closeThemePicker(true);
+});
+themePickerOverlay.querySelectorAll("[data-theme-mode]").forEach((button) => {
+  button.addEventListener("click", () => {
+    applyTheme(button.dataset.themeMode, true);
+    closeThemePicker(true);
+  });
+});
 document.addEventListener("keydown", (event) => {
   if (event.key === "Escape" && document.getElementById("streakOverlay").classList.contains("show")) closeStreakSheet(true);
   if (event.key === "Escape" && document.getElementById("deleteConfirmOverlay").classList.contains("show")) closeDeleteConfirmation(true);
+  if (event.key === "Escape" && themePickerOverlay.classList.contains("show")) closeThemePicker(true);
 });
 document.getElementById("txdate").value = todayStr();
 updateProfileNameInput();

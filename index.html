@@ -3,9 +3,15 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#f1f3f2" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <meta name="apple-mobile-web-app-title" content="TanaTracker" />
   <meta name="claude:search" content="TanaTracker, pencatat transaksi investasi pribadi." />
   <title>TanaTracker</title>
-  <link rel="icon" href="data:," />
+  <link rel="manifest" href="./manifest.webmanifest" />
+  <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png" />
+  <link rel="apple-touch-icon" sizes="180x180" href="./icons/apple-touch-icon.png" />
   <link rel="stylesheet" href="style.css" />
 </head>
 <body>
@@ -238,14 +244,10 @@
         </form>
 
         <section class="profile-card profile-section" aria-labelledby="profileThemeHeading">
-          <div class="profile-section-heading">
-            <div><h3 id="profileThemeHeading">Tampilan</h3><p>Pilih tema aplikasi</p></div>
-          </div>
-          <div class="theme-segment profile-theme-segment" role="group" aria-label="Tema aplikasi">
-            <button type="button" data-theme-mode="dark" aria-pressed="false">Gelap</button>
-            <button type="button" data-theme-mode="light" aria-pressed="false">Terang</button>
-            <button type="button" data-theme-mode="auto" aria-pressed="false">Otomatis</button>
-          </div>
+          <div class="profile-section-heading"><div><h3 id="profileThemeHeading">Tampilan</h3><p>Preferensi aplikasi</p></div></div>
+          <button class="profile-setting-row" id="openThemePicker" type="button" aria-haspopup="dialog" aria-controls="themePickerOverlay">
+            <span>App Theme</span><span class="profile-setting-value"><span id="themeStatusLabel">Otomatis</span><span class="profile-setting-chevron" aria-hidden="true">&gt;</span></span>
+          </button>
         </section>
 
         <section class="profile-card profile-section" aria-labelledby="profileSummaryHeading">
@@ -405,6 +407,19 @@
         <button class="delete-confirm-cancel" id="cancelDeleteConfirm" type="button">Batal</button>
         <button class="delete-confirm-submit" id="confirmDeleteTransaction" type="button">Hapus</button>
       </div>
+    </section>
+  </div>
+
+  <div class="overlay" id="themePickerOverlay" aria-hidden="true">
+    <section class="sheet theme-picker-sheet" role="dialog" aria-modal="true" aria-labelledby="themePickerTitle">
+      <h2 id="themePickerTitle">App Theme</h2>
+      <p>Pilih tampilan aplikasi</p>
+      <div class="theme-picker-options" role="group" aria-label="Tema aplikasi">
+        <button type="button" data-theme-mode="light"><span class="theme-option-icon" aria-hidden="true">☀</span><span>Terang</span><span class="theme-option-check" aria-hidden="true">✓</span></button>
+        <button type="button" data-theme-mode="dark"><span class="theme-option-icon" aria-hidden="true">☾</span><span>Gelap</span><span class="theme-option-check" aria-hidden="true">✓</span></button>
+        <button type="button" data-theme-mode="system"><span class="theme-option-icon" aria-hidden="true">▣</span><span>Otomatis / Sistem</span><span class="theme-option-check" aria-hidden="true">✓</span></button>
+      </div>
+      <button class="close-sheet" id="cancelThemePicker" type="button">Batal</button>
     </section>
   </div>
 
