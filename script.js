@@ -482,10 +482,14 @@ normalizeAssetNameInput(document.getElementById("eName"));
 function updateProfileIdentity() {
   const displayName = profileUsername.trim() || "Investor";
   const initial = Array.from(displayName)[0]?.toLocaleUpperCase("id-ID") || "I";
-  document.getElementById("greetingText").textContent = `Hai, ${displayName}`;
-  document.getElementById("profileDisplayName").textContent = displayName;
-  document.getElementById("profileAvatar").textContent = initial;
-  document.getElementById("headerAvatar").textContent = initial;
+  const greetingEl = document.getElementById("greetingText");
+  if (greetingEl) greetingEl.textContent = `Hai, ${displayName}`;
+  const profileNameEl = document.getElementById("profileDisplayName");
+  if (profileNameEl) profileNameEl.textContent = displayName;
+  const profileAvatarEl = document.getElementById("profileAvatar");
+  if (profileAvatarEl) profileAvatarEl.textContent = initial;
+  const headerAvatarEl = document.getElementById("headerAvatar");
+  if (headerAvatarEl) headerAvatarEl.textContent = initial;
 }
 function updateProfileSummary(streak, held) {
   const categories = new Set(held.map((item) => String(item.cat || "").toLowerCase()));
@@ -1627,9 +1631,11 @@ async function activateSupabaseUser(user) {
   updateProfileIdentity();
   render();
   setAuthOverlayOpen(false);
-  setCloudStatus(migratedTransactionCount
-    ? `${migratedTransactionCount} transaksi lokal lama dimigrasikan ke akun ini.`
-    : "Tersambung ke akun Supabase.", "success");
+  if (migratedTransactionCount) {
+    setCloudStatus(`${migratedTransactionCount} transaksi lokal lama dimigrasikan ke akun ini.`, "success");
+  } else {
+    setCloudStatus("");
+  }
 }
 async function signOutFromApp() {
   if (supabaseClient) {
@@ -1694,7 +1700,8 @@ document.getElementById("loginForm").addEventListener("submit", async (event) =>
     updateProfileNameInput();
     updateProfileIdentity();
   }
-  document.getElementById("greetingText").textContent = `Hai, ${profileUsername || "Investor"}`;
+  const greetingEl = document.getElementById("greetingText");
+  if (greetingEl) greetingEl.textContent = `Hai, ${profileUsername || "Investor"}`;
   closeAuthOverlay();
 });
 document.getElementById("signupForm").addEventListener("submit", async (event) => {
