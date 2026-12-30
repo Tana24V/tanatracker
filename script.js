@@ -18,6 +18,7 @@ try {
   const storedUsername = localStorage.getItem(PROFILE_KEY);
   if (typeof storedUsername === "string") profileUsername = storedUsername.slice(0, 40);
 } catch (e) {}
+let themeTransitionTimer = null;
 function syncThemeChart() {
   if (typeof performanceChartInstance !== "undefined" && performanceChartInstance) renderPerformance();
   else if (document.getElementById("panelPerformance").classList.contains("active")) renderPerformance();
@@ -27,27 +28,54 @@ function applyTheme(mode, persist = false, refreshChart = true) {
   if (!["dark", "light", "system"].includes(mode)) mode = "system";
   themeMode = mode;
   const effectiveTheme = mode === "system" ? (themeMedia.matches ? "dark" : "light") : mode;
-  document.documentElement.dataset.theme = effectiveTheme;
-  document.documentElement.dataset.themeMode = mode;
+  const root = document.documentElement;
+  const previousEffective = root.dataset.theme;
+  const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  if (previousEffective && previousEffective !== effectiveTheme && !reducedMotion) {
+    root.classList.add("theme-transitioning");
+    void root.offsetWidth;
+    window.clearTimeout(themeTransitionTimer);
+    themeTransitionTimer = window.setTimeout(() => root.classList.remove("theme-transitioning"), 320);
+  }
+  root.dataset.theme = effectiveTheme;
+  root.dataset.themeMode = mode;
   document.body.dataset.theme = effectiveTheme;
   document.body.dataset.themeMode = mode;
   const themeColorMeta = document.querySelector('meta[name="theme-color"]');
-  if (themeColorMeta) themeColorMeta.setAttribute("content", effectiveTheme === "dark" ? "#070809" : "#f1f3f2");
+  if (themeColorMeta) themeColorMeta.setAttribute("content", effectiveTheme === "dark" ? "#0b0c0f" : "#f3f4f6");
   const labels = { light: "Terang", dark: "Gelap", system: "Otomatis" };
   const status = document.getElementById("themeStatusLabel");
-  if (status) status.textContent = labels[mode];
-  document.querySelectorAll("[data-theme-mode]").forEach((button) => {
-    button.setAttribute("aria-pressed", String(button.dataset.themeMode === mode));
-  });
+  if (status) status.textContent = mode === "system" ? `Otomatis · ${labels[effectiveTheme]}` : labels[mode];
+  const slider = document.getElementById("themeSlider");
+  if (slider) {
+    slider.setAttribute("aria-checked", String(effectiveTheme === "dark"));
+    slider.setAttribute("aria-label", effectiveTheme === "dark" ? "Aktifkan mode terang" : "Aktifkan mode gelap");
+  }
+  const autoToggle = document.getElementById("themeAutoToggle");
+  if (autoToggle) {
+    const isAuto = mode === "system";
+    autoToggle.setAttribute("aria-checked", String(isAuto));
+    autoToggle.setAttribute("aria-pressed", String(isAuto));
+  }
   if (persist) {
     try { localStorage.setItem(THEME_KEY, mode); } catch (e) {}
   }
   if (refreshChart) syncThemeChart();
 }
 applyTheme(themeMode, false, false);
-document.querySelectorAll("[data-theme-mode]").forEach((button) => {
-  button.addEventListener("click", () => applyTheme(button.dataset.themeMode, true));
-});
+const themeSlider = document.getElementById("themeSlider");
+if (themeSlider) {
+  themeSlider.addEventListener("click", () => {
+    applyTheme(document.documentElement.dataset.theme === "dark" ? "light" : "dark", true);
+  });
+}
+const themeAutoToggle = document.getElementById("themeAutoToggle");
+if (themeAutoToggle) {
+  themeAutoToggle.addEventListener("click", () => {
+    if (themeMode === "system") applyTheme(document.documentElement.dataset.theme === "dark" ? "dark" : "light", true);
+    else applyTheme("system", true);
+  });
+}
 const handleSystemThemeChange = () => {
   if (themeMode === "system") applyTheme("system");
 };
@@ -84,10 +112,31 @@ let editingIndex = null;
 let pendingDelete = null;
 let txFilterType = "all";
 let txSearchQuery = "";
+let isDataLoading = false;
 const COLORS = [
-  "#167653", "#087a5a", "#49a77d", "#235347", "#76b99a",
-  "#8b9b91", "#43574c", "#a3b7aa", "#2b7258", "#c2d3c8",
+  "#1f2329", "#3a3f47", "#565d68", "#6b7280", "#858c97",
+  "#9aa1ab", "#4b515b", "#737a85", "#2f343c", "#a7adb6",
 ];
+const SUPPORTED_CATEGORIES = ["Saham", "Emas", "Crypto", "Reksadana", "Obligasi"];
+const CATEGORY_COLORS = {
+  saham: "#1f2329",
+  emas: "#6b7280",
+  crypto: "#3a3f47",
+  reksadana: "#9aa1ab",
+  obligasi: "#565d68",
+};
+function normalizeCategory(value) {
+  const raw = String(value ?? "").replace(/[\u0000-\u001f\u007f]/g, "").trim();
+  const matched = SUPPORTED_CATEGORIES.find((category) => category.toLowerCase() === raw.toLowerCase());
+  return matched || raw;
+}
+function categoryColor(category) {
+  const key = String(category || "").trim().toLowerCase();
+  if (CATEGORY_COLORS[key]) return CATEGORY_COLORS[key];
+  let hash = 0;
+  for (let index = 0; index < key.length; index++) hash = (hash * 31 + key.charCodeAt(index)) >>> 0;
+  return COLORS[hash % COLORS.length];
+}
 const MONTH_ABBR = [
   "",
   "Jan",
@@ -256,6 +305,53 @@ function fmt(n) {
   const s = num < 0 ? "-" : "";
   return s + "Rp " + Math.round(Math.abs(num)).toLocaleString("id-ID");
 }
+function showToast(message, kind = "info") {
+  const container = document.getElementById("toastContainer");
+  if (!container) return;
+  const toast = document.createElement("div");
+  toast.className = `toast toast-${kind}`;
+  toast.setAttribute("role", kind === "error" ? "alert" : "status");
+  toast.textContent = message;
+  container.appendChild(toast);
+  requestAnimationFrame(() => toast.classList.add("show"));
+  window.setTimeout(() => {
+    toast.classList.remove("show");
+    window.setTimeout(() => toast.remove(), 220);
+  }, 3200);
+}
+function wait(milliseconds) {
+  return new Promise((resolve) => window.setTimeout(resolve, milliseconds));
+}
+const morphButtonMeta = new WeakMap();
+function initMorphButton(button) {
+  if (!button || morphButtonMeta.has(button)) return;
+  morphButtonMeta.set(button, { html: button.innerHTML });
+  button.classList.add("morph-button");
+}
+function setMorphButtonState(button, state = "idle", loadingLabel = "Memproses...") {
+  if (!button) return;
+  initMorphButton(button);
+  const meta = morphButtonMeta.get(button);
+  button.classList.remove("is-morph-loading", "is-morph-success", "is-morph-error", "is-morph-shake", "is-loading", "is-success", "is-error");
+  button.removeAttribute("aria-busy");
+  if (state === "idle") {
+    button.disabled = false;
+    button.innerHTML = meta.html;
+    return;
+  }
+  button.disabled = true;
+  if (state === "loading") {
+    button.setAttribute("aria-busy", "true");
+    button.classList.add("is-morph-loading", "is-loading");
+    button.innerHTML = `<span class="morph-spinner btn-spinner" aria-hidden="true"></span><span class="sr-only">${escapeHtml(loadingLabel)}</span>`;
+  } else if (state === "success") {
+    button.classList.add("is-morph-success", "is-success");
+    button.innerHTML = '<svg class="morph-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.3 4.3L19 7"/></svg><span class="sr-only">Berhasil</span>';
+  } else if (state === "error") {
+    button.classList.add("is-morph-error", "is-morph-shake", "is-error");
+    button.innerHTML = '<svg class="morph-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7l10 10M17 7L7 17"/></svg><span class="sr-only">Gagal</span>';
+  }
+}
 const rollingNumberStates = new WeakMap();
 function animateFormattedNumber(element, targetValue, formatter) {
   if (!element) return;
@@ -354,6 +450,103 @@ function runSharedTransition(source, target, update) {
     return false;
   }
 }
+const CATEGORY_TRANSITION_KEYS = ["dot", "name", "value"];
+const CATEGORY_TRANSITION_NAMES = {
+  dot: "tanatracker-cat-dot",
+  name: "tanatracker-cat-name",
+  value: "tanatracker-cat-value",
+};
+let activeCategoryTransitionCleanup = null;
+function clearCategoryTransitionNames(elements) {
+  CATEGORY_TRANSITION_KEYS.forEach((key) => {
+    const element = elements?.[key];
+    if (element && element.style.viewTransitionName === CATEGORY_TRANSITION_NAMES[key]) {
+      element.style.viewTransitionName = "";
+    }
+  });
+}
+function applyCategoryTransitionNames(elements) {
+  CATEGORY_TRANSITION_KEYS.forEach((key) => {
+    const element = elements?.[key];
+    if (element) element.style.viewTransitionName = CATEGORY_TRANSITION_NAMES[key];
+  });
+}
+function runCategoryFlipFallback(fromEls, updateAndGetTo) {
+  const root = document.documentElement;
+  const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const fromRects = {};
+  CATEGORY_TRANSITION_KEYS.forEach((key) => {
+    const element = fromEls?.[key];
+    if (element?.isConnected) fromRects[key] = element.getBoundingClientRect();
+  });
+  clearCategoryTransitionNames(fromEls);
+  root.classList.add("is-category-transitioning");
+  const toEls = updateAndGetTo() || {};
+  clearCategoryTransitionNames(toEls);
+  if (reduced) {
+    root.classList.remove("is-category-transitioning");
+    return toEls;
+  }
+  CATEGORY_TRANSITION_KEYS.forEach((key) => {
+    const fromRect = fromRects[key];
+    const target = toEls[key];
+    if (!fromRect || !target || typeof target.animate !== "function") return;
+    const toRect = target.getBoundingClientRect();
+    if (!fromRect.width || !fromRect.height || !toRect.width || !toRect.height) return;
+    const deltaX = fromRect.left - toRect.left;
+    const deltaY = fromRect.top - toRect.top;
+    const scaleX = fromRect.width / toRect.width;
+    const scaleY = fromRect.height / toRect.height;
+    const animation = target.animate([
+      { transformOrigin: "top left", transform: `translate(${deltaX}px, ${deltaY}px) scale(${scaleX}, ${scaleY})`, opacity: 0.75 },
+      { transformOrigin: "top left", transform: "translate(0, 0) scale(1, 1)", opacity: 1 },
+    ], { duration: 360, easing: "cubic-bezier(.22,1,.36,1)", fill: "both" });
+    animation.finished.then(() => animation.cancel(), () => animation.cancel());
+  });
+  window.setTimeout(() => root.classList.remove("is-category-transitioning"), 420);
+  return toEls;
+}
+function runCategorySharedTransition(fromEls, updateAndGetTo) {
+  const startTransition = document.startViewTransition;
+  const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  if (reduced || typeof startTransition !== "function") {
+    runCategoryFlipFallback(fromEls, updateAndGetTo);
+    return false;
+  }
+  const root = document.documentElement;
+  if (activeCategoryTransitionCleanup) activeCategoryTransitionCleanup();
+  if (document.activeViewTransition?.skipTransition) {
+    try { document.activeViewTransition.skipTransition(); } catch (error) {}
+  }
+  let didUpdate = false;
+  let toEls = {};
+  let cleaned = false;
+  const cleanup = () => {
+    if (cleaned) return;
+    cleaned = true;
+    if (activeCategoryTransitionCleanup === cleanup) activeCategoryTransitionCleanup = null;
+    root.classList.remove("is-category-transitioning");
+    clearCategoryTransitionNames(fromEls);
+    clearCategoryTransitionNames(toEls);
+  };
+  root.classList.add("is-category-transitioning");
+  applyCategoryTransitionNames(fromEls);
+  try {
+    const transition = startTransition.call(document, () => {
+      clearCategoryTransitionNames(fromEls);
+      toEls = updateAndGetTo() || {};
+      didUpdate = true;
+      applyCategoryTransitionNames(toEls);
+    });
+    activeCategoryTransitionCleanup = cleanup;
+    transition.finished.then(cleanup, cleanup);
+    return true;
+  } catch (error) {
+    cleanup();
+    if (!didUpdate) runCategoryFlipFallback(fromEls, updateAndGetTo);
+    return false;
+  }
+}
 function openOverlayAnimated(overlay, trigger = null) {
   cancelOverlayExit(overlay);
   overlay.classList.remove("is-leaving");
@@ -406,7 +599,7 @@ function transactionToRow(item) {
 function transactionFromRow(row) {
   return { id: row.id, cat: row.cat, name: row.name, type: row.type, date: row.date, amount: Number(row.amount) };
 }
-async function persistTransactionsToCloud() {
+async function persistTransactionsToCloud(throwOnError = false) {
   if (!supabaseClient || !currentSupabaseUser) return;
   const rows = tx.map(transactionToRow);
   tx = rows.map(transactionFromRow);
@@ -418,6 +611,7 @@ async function persistTransactionsToCloud() {
     setCloudStatus("Transaksi tersinkron ke akun ini.", "success");
   } catch (error) {
     setCloudStatus(`Sinkronisasi transaksi gagal: ${error.message || "periksa koneksi dan policy RLS"}`, "error");
+    if (throwOnError) throw error;
   }
 }
 async function deleteTransactionFromCloud(id) {
@@ -445,16 +639,32 @@ async function replaceCloudTransactions() {
   tx = rows.map(transactionFromRow);
   setCloudStatus("Data akun berhasil diperbarui di Supabase.", "success");
 }
-function save() {
+function persistTransactionsLocally() {
   tx = tx.map((item) => ({
     ...item,
     id: isUuid(item.id) ? item.id : createUuid(),
     name: typeof item.name === "string" ? item.name.toLocaleUpperCase("id-ID") : item.name,
   }));
+  localStorage.setItem(scopedStorageKey(KEY), JSON.stringify(tx));
+}
+function save() {
   try {
-    localStorage.setItem(scopedStorageKey(KEY), JSON.stringify(tx));
+    persistTransactionsLocally();
   } catch (e) {}
   void persistTransactionsToCloud();
+}
+async function saveNewTransaction(item) {
+  tx.push(item);
+  try {
+    persistTransactionsLocally();
+    if (supabaseClient && currentSupabaseUser) await persistTransactionsToCloud(true);
+  } catch (error) {
+    tx = tx.filter((entry) => entry.id !== item.id);
+    try {
+      persistTransactionsLocally();
+    } catch (e) {}
+    throw error;
+  }
 }
 function normalizeAssetNameInput(input) {
   input.addEventListener("input", (event) => {
@@ -508,6 +718,9 @@ function validateTxInput(cat, name, amount) {
   if (!cat || !name) {
     return "Kategori dan nama aset wajib diisi.";
   }
+  if (String(cat).length > 80 || String(name).length > 120) {
+    return "Kategori atau nama aset terlalu panjang.";
+  }
   if (!Number.isFinite(amount) || amount <= 0) {
     return "Nominal transaksi harus berupa angka lebih dari 0.";
   }
@@ -555,7 +768,7 @@ function buildPrintDetail(monthData, totals) {
     const sells = items.filter((t) => t.type === "sell");
     const buyTotal = buys.reduce((s, t) => s + (Number(t.amount) || 0), 0);
     const sellTotal = sells.reduce((s, t) => s + (Number(t.amount) || 0), 0);
-    const rowsHtml = items.map((t) => `<tr><td>${escapeHtml(t.date)}</td><td><span class="tag ${t.type === "buy" ? "tag-buy" : "tag-sell"}">${t.type === "buy" ? "BELI" : "JUAL"}</span></td><td>${escapeHtml(t.name)}</td><td>${escapeHtml(t.cat)}</td><td class="num">${fmt(t.amount)}</td></tr>`).join("");
+    const rowsHtml = items.map((t) => `<tr><td>${escapeHtml(t.date)}</td><td><span class="tag ${t.type === "buy" ? "tag-buy" : "tag-sell"}">${t.type === "buy" ? "BELI" : "JUAL"}</span></td><td>${escapeHtml(t.name)}</td><td><span class="report-cat" style="--category-color:${categoryColor(t.cat)}"><i class="category-dot" aria-hidden="true"></i>${escapeHtml(t.cat)}</span></td><td class="num">${fmt(t.amount)}</td></tr>`).join("");
     monthlyBlocks.push(`<div class="print-month-block"><div class="print-month-title">${MONTH_FULL[m + 1]} ${reportYear}</div><div class="print-month-totals"><span>Beli: ${buys.length} transaksi · ${fmt(buyTotal)}</span><span>Jual: ${sells.length} transaksi · ${fmt(sellTotal)}</span></div>${items.length ? `<table class="print-detail-table"><thead><tr><th>Tanggal</th><th>Tipe</th><th>Aset</th><th>Kategori</th><th class="num">Nominal</th></tr></thead><tbody>${rowsHtml}</tbody></table>` : `<p class="print-empty">Tidak ada transaksi.</p>`}</div>`);
   }
   container.innerHTML = `<div class="print-summary"><div><strong>Total Beli:</strong> ${fmt(totals.buyTotal)} (${totals.buyCount} transaksi)</div><div><strong>Total Jual:</strong> ${fmt(totals.sellTotal)} (${totals.sellCount} transaksi)</div><div><strong>Bulan Aktif:</strong> ${activeMonths} bulan</div><div><strong>Dicetak:</strong> ${todayStr()}</div></div><h3>Rincian Januari–Desember ${reportYear}</h3>${monthlyBlocks.join("")}`;
@@ -619,7 +832,7 @@ function openMonthDetail(monthIdx, year) {
         return `<div class="tx-row month-detail-row">
         <span class="tag ${tagClass}">${tagText}</span>
         <span class="month-detail-amount">${fmt(t.amount)}</span>
-        <span class="month-detail-name">${escapeHtml(t.name)} (${escapeHtml(t.cat)})</span>
+        <span class="month-detail-name">${escapeHtml(t.name)} (<span class="month-detail-cat" style="--category-color:${categoryColor(t.cat)}"><i class="category-dot" aria-hidden="true"></i>${escapeHtml(t.cat)}</span>)</span>
         <time class="txdate month-detail-date">${escapeHtml(t.date || "-")}</time>
       </div>`;
       })
@@ -715,8 +928,9 @@ function renderStreakSheet() {
   const activeCount = counts.filter((count) => count > 0).length;
   document.getElementById("streakMonthGrid").innerHTML = MONTH_ABBR.slice(1).map((month, index) => {
     const isActive = counts[index] > 0;
+    const flameGradientId = `streakFlameMonth${index}`;
     const icon = isActive
-      ? '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12.2 2.5c.5 3.4-2.8 4.8-2.4 7.6.2 1.2 1.1 1.8 2 1.9-.2-1.7 1.2-3.2 2.3-4.1 2.7 2.3 4.5 5.2 3.9 8.2-.6 3.1-3.2 5.4-6.3 5.4-3.8 0-6.7-2.7-6.7-6.4 0-3 1.7-5.6 4-7.6-.2 2.2.2 3.2 1 3.7C9.7 8 12.2 6.4 12.2 2.5Z"/></svg>'
+      ? `<svg viewBox="0 0 24 24" aria-hidden="true"><defs><linearGradient id="${flameGradientId}" x1="12" y1="2.5" x2="12" y2="21.5" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#facc15"/><stop offset="0.55" stop-color="#f97316"/><stop offset="1" stop-color="#ef4444"/></linearGradient></defs><path fill="url(#${flameGradientId})" d="M12.2 2.5c.5 3.4-2.8 4.8-2.4 7.6.2 1.2 1.1 1.8 2 1.9-.2-1.7 1.2-3.2 2.3-4.1 2.7 2.3 4.5 5.2 3.9 8.2-.6 3.1-3.2 5.4-6.3 5.4-3.8 0-6.7-2.7-6.7-6.4 0-3 1.7-5.6 4-7.6-.2 2.2.2 3.2 1 3.7C9.7 8 12.2 6.4 12.2 2.5Z"/></svg>`
       : '<span class="streak-month-empty" aria-hidden="true"></span>';
     return `<div class="streak-month${isActive ? " is-active" : ""}" role="listitem" aria-label="${month} ${streakCalendarYear}, ${counts[index]} transaksi"><span class="streak-month-name">${month}</span><span class="streak-month-icon">${icon}</span><small>${counts[index] ? `${counts[index]} transaksi` : "Belum ada"}</small></div>`;
   }).join("");
@@ -754,32 +968,103 @@ function renderCategoryList(held, total) {
   });
   const groups = [...groupsByName.values()].sort((a, b) => b.total - a.total);
   document.getElementById("categoryCount").textContent = `${groups.length} kategori`;
-  list.innerHTML = groups.length ? groups.map((group, index) => {
+  list.innerHTML = groups.length ? groups.map((group) => {
     const percent = total ? group.total / total * 100 : 0;
-    const color = COLORS[index % COLORS.length];
-    return `<button type="button" class="composition-card cat-row" style="--category-color:${color}"><span class="composition-top"><span class="composition-name"><i class="category-dot" aria-hidden="true"></i>${escapeHtml(group.cat)}</span><span class="composition-percent">${percent.toFixed(0)}%</span></span><strong>${fmt(group.total)}</strong><span class="composition-progress" aria-hidden="true"><i style="width:${percent}%"></i></span></button>`;
+    const color = categoryColor(group.cat);
+    const key = String(group.cat || "").trim().toLowerCase();
+    return `<button type="button" class="composition-card cat-row" data-category-key="${escapeHtml(key)}" style="--category-color:${color}"><span class="composition-top"><span class="composition-name"><i class="category-dot" aria-hidden="true"></i><span class="category-name-text">${escapeHtml(group.cat)}</span></span><span class="composition-percent">${percent.toFixed(0)}%</span></span><strong>${fmt(group.total)}</strong><span class="composition-progress" aria-hidden="true"><i style="width:${percent}%"></i></span></button>`;
   }).join("") : '<div class="empty composition-empty">Belum ada kategori aktif. Catat transaksi pertama untuk melihat komposisi portofolio.</div>';
-  list.querySelectorAll(".cat-row").forEach((row, index) => row.addEventListener("click", () => openCategoryDetail(groups[index], total)));
+  list.querySelectorAll(".cat-row").forEach((row, index) => row.addEventListener("click", () => openCategoryDetail(groups[index], total, row)));
 }
-function openCategoryDetail(g, total) {
+let categoryDetailOrigin = "portfolio";
+let categoryDetailKey = "";
+function getCategoryCardElements(card) {
+  if (!card) return {};
+  const value = card.classList.contains("performance-asset")
+    ? card.querySelector(".performance-asset-total")
+    : card.querySelector(":scope > strong");
+  return {
+    dot: card.querySelector(".category-dot"),
+    name: card.querySelector(".category-name-text"),
+    value,
+  };
+}
+function getCategoryDetailElements() {
+  return {
+    dot: document.getElementById("cdDot"),
+    name: document.getElementById("cdTitle"),
+    value: document.getElementById("cdValue"),
+  };
+}
+function findCategoryCard(scopeId, key) {
+  return Array.from(document.querySelectorAll(`#${scopeId} [data-category-key]`))
+    .find((element) => element.dataset.categoryKey === key) || null;
+}
+function openCategoryDetail(g, total, sourceCard = null) {
   if (!beginPanelTransition()) return;
   const pct = total ? (g.total / total) * 100 : 0;
-  document.getElementById("cdTitle").textContent = g.cat;
-  document.getElementById("cdSub").textContent = `${g.assets.length} aset · ${pct.toFixed(1)}% dari total portofolio`;
-  document.getElementById("cdValue").textContent = fmt(g.total);
-  document.getElementById("cdAssets").innerHTML = g.assets.slice().sort((a, b) => b.netCost - a.netCost).map((asset) => {
-    const categoryPct = g.total ? asset.netCost / g.total * 100 : 0;
-    const totalPct = total ? asset.netCost / total * 100 : 0;
-    return `<div class="asset"><div class="asset-detail-name">${escapeHtml(asset.name)}</div><div class="asset-detail-values"><strong>${fmt(asset.netCost)}</strong><span>${categoryPct.toFixed(1)}% kategori · ${totalPct.toFixed(1)}% portofolio</span></div></div>`;
-  }).join("");
-  document.querySelectorAll(".panel").forEach((panel) => panel.classList.remove("active"));
-  document.getElementById("panelCatDetail").classList.add("active");
-  markPanelEntering(document.getElementById("panelCatDetail"));
-  setActiveNav(0);
-  document.querySelector(".bottom-nav").style.display = "grid";
-}document
+  const sourcePanel = sourceCard?.closest(".panel");
+  categoryDetailOrigin = sourcePanel?.id === "panelPerformance" ? "performance" : "portfolio";
+  categoryDetailKey = String(g.cat || "").trim().toLowerCase();
+  const updateDetail = () => {
+    document.getElementById("cdTitle").textContent = g.cat;
+    const detailDot = document.getElementById("cdDot");
+    detailDot.style.setProperty("--category-color", categoryColor(g.cat));
+    detailDot.style.visibility = "visible";
+    document.getElementById("cdSub").textContent = `${g.assets.length} aset · ${pct.toFixed(1)}% dari total portofolio`;
+    document.getElementById("cdValue").textContent = fmt(g.total);
+    document.getElementById("cdAssets").innerHTML = g.assets.slice().sort((a, b) => b.netCost - a.netCost).map((asset) => {
+      const categoryPct = g.total ? asset.netCost / g.total * 100 : 0;
+      const totalPct = total ? asset.netCost / total * 100 : 0;
+      return `<div class="asset"><div class="asset-detail-name">${escapeHtml(asset.name)}</div><div class="asset-detail-values"><strong>${fmt(asset.netCost)}</strong><span>${categoryPct.toFixed(1)}% kategori · ${totalPct.toFixed(1)}% portofolio</span></div></div>`;
+    }).join("");
+    document.querySelectorAll(".panel").forEach((panel) => panel.classList.remove("active", "is-shared-revealed"));
+    const detailPanel = document.getElementById("panelCatDetail");
+    detailPanel.dataset.categoryKey = categoryDetailKey;
+    detailPanel.classList.add("active", "is-shared-revealed");
+    markPanelEntering(detailPanel);
+    setActiveNav(0);
+    document.querySelector(".bottom-nav").style.display = "grid";
+    return getCategoryDetailElements();
+  };
+  if (sourceCard) {
+    const fromEls = getCategoryCardElements(sourceCard);
+    runCategorySharedTransition(fromEls, updateDetail);
+  } else {
+    updateDetail();
+  }
+}
+function closeCategoryDetail() {
+  if (!beginPanelTransition(true)) return;
+  const fromEls = getCategoryDetailElements();
+  const origin = categoryDetailOrigin;
+  const key = categoryDetailKey || document.getElementById("panelCatDetail").dataset.categoryKey || "";
+  const updateOrigin = () => {
+    let targetCard = null;
+    if (origin === "performance") {
+      document.querySelectorAll(".panel").forEach((panel) => panel.classList.remove("active", "is-shared-revealed", "is-entering"));
+      const performancePanel = document.getElementById("panelPerformance");
+      performancePanel.classList.add("active", "is-shared-revealed");
+      document.querySelector(".bottom-nav").style.display = "grid";
+      setActiveNav(0);
+      document.getElementById("tabBtnPortfolio").classList.add("active");
+      ["tabBtnTx", "tabBtnAdd", "tabBtnReport"].forEach((id) => document.getElementById(id).classList.remove("active"));
+      renderPerformance();
+      targetCard = findCategoryCard("performanceAssets", key);
+    } else {
+      showTab("portfolio", true);
+      const portfolioPanel = document.getElementById("panelPortfolio");
+      portfolioPanel.classList.remove("is-entering");
+      portfolioPanel.classList.add("is-shared-revealed");
+      targetCard = findCategoryCard("list", key);
+    }
+    return getCategoryCardElements(targetCard);
+  };
+  runCategorySharedTransition(fromEls, updateOrigin);
+}
+document
   .getElementById("backFromCat")
-  .addEventListener("click", () => showTab("portfolio", true));
+  .addEventListener("click", closeCategoryDetail);
 
 const PERF_NS = "http://www.w3.org/2000/svg";
 let performanceRange = "All";
@@ -835,7 +1120,7 @@ function drawPerformanceChart(points) {
   empty.hidden = true;
   canvas.hidden = false;
   const styles = getComputedStyle(document.documentElement);
-  const lineColor = styles.getPropertyValue("--chart-line").trim() || "#13b98b";
+  const lineColor = styles.getPropertyValue("--chart-line").trim() || "#14161a";
   const fillColor = styles.getPropertyValue("--chart-fill").trim() || lineColor;
   const gridColor = styles.getPropertyValue("--perf-grid").trim() || "rgba(255,255,255,0.1)";
   const textColor = styles.getPropertyValue("--muted").trim() || "#9da4ad";
@@ -890,11 +1175,9 @@ function drawPerformanceChart(points) {
   };
   if (performanceChartInstance) { performanceChartInstance.data = data; performanceChartInstance.options = options; performanceChartInstance.update(); }
   else performanceChartInstance = new Chart(context, { type: "line", data, options });
-}function renderPerformance() {
+}function renderPerformanceAssetsList() {
   const holdings = compute().filter((item) => item.netCost > 0.0000001);
   const total = holdings.reduce((sum, item) => sum + item.netCost, 0);
-  animateCurrency("performanceValue", total);
-  drawPerformanceChart(filterPerformancePoints(performanceSeries(), performanceRange));
   const groups = new Map();
   holdings.forEach((item) => {
     const key = item.cat.toLowerCase();
@@ -907,9 +1190,21 @@ function drawPerformanceChart(points) {
   const container = document.getElementById("performanceAssets");
   container.innerHTML = sorted.length ? sorted.map((group, index) => {
     const percent = total ? group.total / total * 100 : 0;
-    return `<button type="button" class="performance-asset" data-performance-category="${index}"><span class="allocation-badge">${percent.toFixed(0)}%</span><span class="performance-asset-info"><strong class="performance-asset-name">${escapeHtml(group.cat)}</strong><span class="performance-asset-count">${group.assets.length} aset</span></span><strong class="performance-asset-total">${fmt(group.total)}</strong></button>`;
+    const key = String(group.cat || "").trim().toLowerCase();
+    return `<button type="button" class="performance-asset" data-performance-category="${index}" data-category-key="${escapeHtml(key)}" style="--category-color:${categoryColor(group.cat)}"><span class="allocation-badge">${percent.toFixed(0)}%</span><span class="performance-asset-info"><strong class="performance-asset-name"><i class="category-dot" aria-hidden="true"></i><span class="category-name-text">${escapeHtml(group.cat)}</span></strong><span class="performance-asset-count">${group.assets.length} aset</span></span><strong class="performance-asset-total">${fmt(group.total)}</strong></button>`;
   }).join("") : '<div class="performance-assets-empty">Belum ada aset yang dimiliki.</div>';
-  container.querySelectorAll("[data-performance-category]").forEach((button) => button.addEventListener("click", () => openCategoryDetail(sorted[Number(button.dataset.performanceCategory)], total)));
+  container.querySelectorAll("[data-performance-category]").forEach((button) => button.addEventListener("click", () => openCategoryDetail(sorted[Number(button.dataset.performanceCategory)], total, button)));
+}
+function renderPerformance() {
+  if (isDataLoading) {
+    renderPerformanceAssetsSkeleton();
+    return;
+  }
+  const holdings = compute().filter((item) => item.netCost > 0.0000001);
+  const total = holdings.reduce((sum, item) => sum + item.netCost, 0);
+  animateCurrency("performanceValue", total);
+  drawPerformanceChart(filterPerformancePoints(performanceSeries(), performanceRange));
+  renderPerformanceAssetsList();
 }document.querySelectorAll("#performanceFilters [data-range]").forEach((button) => {
   button.addEventListener("click", () => {
     performanceRange = button.dataset.range;
@@ -937,7 +1232,7 @@ function buildReportSummary(held, total) {
   const rows = [...groups.values()].sort((a, b) => b.value - a.value);
   document.getElementById("reportProportions").innerHTML = rows.length ? rows.map((group) => {
     const pct = total ? group.value / total * 100 : 0;
-    return `<div class="proportion-row"><div><strong>${escapeHtml(group.cat)}</strong><span>${pct.toFixed(0)}% · ${fmt(group.value)}</span></div><div class="proportion-track"><i style="width:${pct}%"></i></div></div>`;
+    return `<div class="proportion-row" style="--category-color:${categoryColor(group.cat)}"><div><strong><i class="category-dot" aria-hidden="true"></i>${escapeHtml(group.cat)}</strong><span>${pct.toFixed(0)}% · ${fmt(group.value)}</span></div><div class="proportion-track"><i style="width:${pct}%"></i></div></div>`;
   }).join("") : '<div class="empty">Belum ada kategori aktif.</div>';
 }
 function animateTransactionLayout(container, previousRects, shouldAnimate) {
@@ -979,7 +1274,76 @@ function makeTransactionExitGhosts(container, oldCards, nextIds) {
     return ghost;
   });
 }
+function skeletonCompositionMarkup(count = 4) {
+  return Array.from({ length: count }, () => '<div class="composition-card skeleton-card" aria-hidden="true"><div class="skeleton-card-row"><span class="skeleton-block skeleton-pill"></span><span class="skeleton-block skeleton-line skeleton-w-25"></span></div><span class="skeleton-block skeleton-line skeleton-line-lg skeleton-w-65"></span><span class="skeleton-block skeleton-line skeleton-line-xs skeleton-w-100"></span></div>').join("");
+}
+function skeletonTransactionMarkup(count = 4) {
+  return Array.from({ length: count }, () => '<div class="transaction-card skeleton-card" aria-hidden="true"><div class="transaction-main"><div class="transaction-meta"><span class="skeleton-block skeleton-pill skeleton-pill-sm"></span><span class="skeleton-block skeleton-line skeleton-w-30"></span></div><span class="skeleton-block skeleton-line skeleton-line-lg skeleton-w-60"></span><span class="skeleton-block skeleton-line skeleton-w-42"></span></div><div class="transaction-side"><span class="skeleton-block skeleton-line skeleton-line-lg skeleton-w-60"></span><span class="skeleton-block skeleton-line skeleton-w-48"></span></div></div>').join("");
+}
+function skeletonPerformanceMarkup(count = 4) {
+  return Array.from({ length: count }, () => '<div class="performance-asset skeleton-card" aria-hidden="true"><span class="skeleton-block skeleton-circle"></span><div class="performance-asset-info"><span class="skeleton-block skeleton-line skeleton-w-55"></span><span class="skeleton-block skeleton-line skeleton-line-xs skeleton-w-35"></span></div><span class="skeleton-block skeleton-line skeleton-line-lg skeleton-w-30"></span></div>').join("");
+}
+function renderPerformanceAssetsSkeleton() {
+  const container = document.getElementById("performanceAssets");
+  if (!container) return;
+  container.innerHTML = skeletonPerformanceMarkup();
+}
+function setPortfolioHeroSkeleton(loading) {
+  const hero = document.querySelector(".portfolio-hero");
+  const skeleton = document.getElementById("heroSkeleton");
+  if (hero) hero.classList.toggle("is-loading", loading);
+  if (skeleton) skeleton.hidden = !loading;
+}
+function renderLoadingSkeletons() {
+  setPortfolioHeroSkeleton(true);
+  const categoryCount = document.getElementById("categoryCount");
+  if (categoryCount) categoryCount.textContent = "Memuat…";
+  const list = document.getElementById("list");
+  if (list) list.innerHTML = skeletonCompositionMarkup();
+  const txCount = document.getElementById("txCount");
+  if (txCount) txCount.textContent = "…";
+  const txlist = document.getElementById("txlist");
+  if (txlist) txlist.innerHTML = skeletonTransactionMarkup();
+  const performanceAssets = document.getElementById("performanceAssets");
+  if (performanceAssets) performanceAssets.innerHTML = skeletonPerformanceMarkup();
+  const reportTable = document.getElementById("reportTable");
+  if (reportTable) {
+    reportTable.innerHTML = `<tbody>${Array.from({ length: 6 }, () => '<tr class="skeleton-table-row" aria-hidden="true"><td><span class="skeleton-block skeleton-line skeleton-w-70"></span></td><td><span class="skeleton-block skeleton-line skeleton-w-50"></span></td><td><span class="skeleton-block skeleton-line skeleton-w-80"></span></td><td><span class="skeleton-block skeleton-line skeleton-w-50"></span></td><td><span class="skeleton-block skeleton-line skeleton-w-80"></span></td></tr>').join("")}</tbody>`;
+  }
+  const proportions = document.getElementById("reportProportions");
+  if (proportions) {
+    proportions.innerHTML = Array.from({ length: 3 }, () => '<div class="proportion-row skeleton-card" aria-hidden="true"><div><span class="skeleton-block skeleton-line skeleton-w-35"></span><span class="skeleton-block skeleton-line skeleton-w-25"></span></div><span class="skeleton-block skeleton-line skeleton-line-xs skeleton-w-100"></span></div>').join("");
+  }
+}
+function fadeInLoadedContent() {
+  const targets = ["list", "txlist", "performanceAssets", "reportTable"].map((id) => document.getElementById(id));
+  const hero = document.querySelector(".portfolio-hero");
+  if (hero) targets.push(hero);
+  targets.forEach((element) => {
+    if (!element) return;
+    element.classList.remove("content-fade-in");
+    void element.offsetWidth;
+    element.classList.add("content-fade-in");
+  });
+}
+function setDataLoading(loading) {
+  const next = Boolean(loading);
+  const changed = next !== isDataLoading;
+  isDataLoading = next;
+  document.documentElement.classList.toggle("is-data-loading", next);
+  if (next) {
+    renderLoadingSkeletons();
+    return;
+  }
+  render();
+  if (changed) fadeInLoadedContent();
+}
 function render() {
+  if (isDataLoading) {
+    renderLoadingSkeletons();
+    return;
+  }
+  setPortfolioHeroSkeleton(false);
   const held = compute().filter((item) => item.netCost > 0.0000001).sort((a, b) => b.netCost - a.netCost);
   const total = held.reduce((sum, item) => sum + item.netCost, 0);
   animateCurrency("dcValue", total);
@@ -1016,7 +1380,7 @@ function render() {
     const item = tx[index];
     const isBuy = item.type === "buy";
     const date = item.date ? new Date(`${item.date}T00:00:00`).toLocaleDateString("id-ID", { day: "numeric", month: "short", year: "numeric" }) : "-";
-    return `<article class="transaction-card" data-tx-id="${escapeHtml(item.id)}"><div class="transaction-main"><div class="transaction-meta"><span class="tag ${isBuy ? "tag-buy" : "tag-sell"}">${isBuy ? "Beli" : "Jual"}</span><span class="transaction-category">${escapeHtml(item.cat)}</span></div><strong class="transaction-name">${escapeHtml(item.name)}</strong><time class="transaction-date">${escapeHtml(date)}</time></div><div class="transaction-side"><strong class="transaction-amount ${isBuy ? "amount-buy" : "amount-sell"}">${isBuy ? "+" : "−"}${fmt(Number(item.amount) || 0)}</strong><div class="transaction-actions"><button type="button" class="edit-btn" data-i="${index}">Edit</button><button type="button" class="delete-btn" data-i="${index}">Hapus</button></div></div></article>`;
+    return `<article class="transaction-card" data-tx-id="${escapeHtml(item.id)}"><div class="transaction-main"><div class="transaction-meta"><span class="tag ${isBuy ? "tag-buy" : "tag-sell"}">${isBuy ? "Beli" : "Jual"}</span><span class="transaction-category" style="--category-color:${categoryColor(item.cat)}"><i class="category-dot" aria-hidden="true"></i>${escapeHtml(item.cat)}</span></div><strong class="transaction-name">${escapeHtml(item.name)}</strong><time class="transaction-date">${escapeHtml(date)}</time></div><div class="transaction-side"><strong class="transaction-amount ${isBuy ? "amount-buy" : "amount-sell"}">${isBuy ? "+" : "−"}${fmt(Number(item.amount) || 0)}</strong><div class="transaction-actions"><button type="button" class="edit-btn" data-i="${index}">Edit</button><button type="button" class="delete-btn" data-i="${index}">Hapus</button></div></div></article>`;
   }).join("") : '<div class="empty">Belum ada transaksi yang cocok.</div>';
   exitGhosts.forEach((ghost) => {
     txlist.appendChild(ghost);
@@ -1037,6 +1401,7 @@ function render() {
   buildReport();
   buildReportSummary(held, total);
   if (document.getElementById("panelPerformance").classList.contains("active")) renderPerformance();
+  else renderPerformanceAssetsList();
 }
 function openDetail(h, total) {
   const pct = total ? (h.netCost / total) * 100 : 0;
@@ -1070,30 +1435,66 @@ document
   .getElementById("btnSell")
   .addEventListener("click", () => setMode("sell"));
 
-document.getElementById("form").addEventListener("submit", (e) => {
+let isSavingTransaction = false;
+const transactionForm = document.getElementById("form");
+const transactionSubmitButton = transactionForm.querySelector('button[type="submit"]');
+const transactionFormMessage = document.getElementById("txFormMessage");
+function setTransactionFormMessage(message = "") {
+  if (!transactionFormMessage) return;
+  transactionFormMessage.textContent = message;
+  transactionFormMessage.hidden = !message;
+}
+transactionForm.addEventListener("keydown", (event) => {
+  if (event.key === "Enter" && isSavingTransaction) event.preventDefault();
+});
+initMorphButton(transactionSubmitButton);
+transactionForm.addEventListener("submit", async (e) => {
   e.preventDefault();
-  const cat = document.getElementById("cat").value.trim();
-  const name = document.getElementById("name").value.trim().toLocaleUpperCase("id-ID");
-  const amount = parseFloat(document.getElementById("amount").value);
-  const err = validateTxInput(cat, name, amount);
-  if (err) {
-    alert(err);
-    return;
+  if (isSavingTransaction) return;
+  isSavingTransaction = true;
+  setTransactionFormMessage();
+  setMorphButtonState(transactionSubmitButton, "loading", "Menyimpan...");
+  const catInput = document.getElementById("cat");
+  const nameInput = document.getElementById("name");
+  const amountInput = document.getElementById("amount");
+  const dateInput = document.getElementById("txdate");
+  try {
+    const cat = normalizeCategory(catInput.value);
+    const name = nameInput.value.trim().toLocaleUpperCase("id-ID");
+    const amount = parseFloat(amountInput.value);
+    const err = validateTxInput(cat, name, amount);
+    if (err) throw new Error(err);
+    const item = {
+      id: createUuid(),
+      cat,
+      name,
+      type: mode,
+      date: dateInput.value || todayStr(),
+      amount,
+    };
+    await wait(220);
+    await saveNewTransaction(item);
+    transactionForm.reset();
+    setMode("buy");
+    dateInput.value = todayStr();
+    categoryPickers.get("cat")?.refresh();
+    setMorphButtonState(transactionSubmitButton, "success");
+    render();
+    showToast("Berhasil dicatat", "success");
+    await wait(1250);
+    setMorphButtonState(transactionSubmitButton, "idle");
+    showTab("portfolio", true);
+  } catch (error) {
+    const message = error?.message ? `Gagal menyimpan transaksi: ${error.message}` : "Gagal menyimpan transaksi. Silakan coba lagi.";
+    setMorphButtonState(transactionSubmitButton, "error");
+    setTransactionFormMessage(message);
+    showToast(message, "error");
+    await wait(1250);
+    setMorphButtonState(transactionSubmitButton, "idle");
+  } finally {
+    isSavingTransaction = false;
+    if (transactionSubmitButton.disabled) setMorphButtonState(transactionSubmitButton, "idle");
   }
-  tx.push({
-    id: createUuid(),
-    cat,
-    name,
-    type: mode,
-    date: document.getElementById("txdate").value || todayStr(),
-    amount,
-  });
-  save();
-  render();
-  e.target.reset();
-  setMode("buy");
-  document.getElementById("txdate").value = todayStr();
-  showTab("portfolio", true);
 });
 
 function setEMode(m) {
@@ -1222,7 +1623,7 @@ document.getElementById("editOverlay").addEventListener("click", (e) => {
 function showPerformanceView() {
   if (!beginPanelTransition()) return;
   const updateView = () => {
-    document.querySelectorAll(".panel").forEach((panel) => panel.classList.remove("active"));
+    document.querySelectorAll(".panel").forEach((panel) => panel.classList.remove("active", "is-shared-revealed"));
     document.getElementById("panelPerformance").classList.add("active");
     document.querySelector(".bottom-nav").style.display = "grid";
     setActiveNav(0);
@@ -1286,6 +1687,7 @@ function showTab(name, forceTransition = false) {
   document.querySelector(".bottom-nav").style.display = "grid";
   const ids = { portfolio: "panelPortfolio", tx: "panelTx", add: "panelAdd", report: "panelReport", profile: "panelProfile" };
   const btns = { portfolio: "tabBtnPortfolio", tx: "tabBtnTx", add: "tabBtnAdd", report: "tabBtnReport" };
+  document.querySelectorAll(".panel.is-shared-revealed").forEach((panel) => panel.classList.remove("is-shared-revealed"));
   Object.keys(ids).forEach((key) => {
     document.getElementById(ids[key]).classList.toggle("active", key === name);
     if (btns[key]) document.getElementById(btns[key]).classList.toggle("active", key === name);
@@ -1324,7 +1726,7 @@ function cleanImportedTransactions(value) {
   if (!Array.isArray(value) || value.length > 100000) throw new Error("Daftar transaksi tidak valid.");
   return value.map((item, index) => {
     if (!item || typeof item !== "object" || Array.isArray(item)) throw new Error(`Transaksi ke-${index + 1} tidak valid.`);
-    const cat = typeof item.cat === "string" ? item.cat.replace(/[\u0000-\u001f\u007f]/g, "").trim().slice(0, 80) : "";
+    const cat = normalizeCategory(typeof item.cat === "string" ? item.cat.replace(/[\u0000-\u001f\u007f]/g, "").trim().slice(0, 80) : "");
     const name = typeof item.name === "string" ? item.name.replace(/[\u0000-\u001f\u007f]/g, "").trim().slice(0, 120).toLocaleUpperCase("id-ID") : "";
     const amount = Number(item.amount);
     const date = typeof item.date === "string" ? item.date : "";
@@ -1482,31 +1884,9 @@ document.getElementById("confirmDeleteTransaction").addEventListener("click", co
 document.getElementById("deleteConfirmOverlay").addEventListener("click", (event) => {
   if (event.target.id === "deleteConfirmOverlay") closeDeleteConfirmation(true);
 });
-const themePickerOverlay = document.getElementById("themePickerOverlay");
-const closeThemePicker = (restoreFocus = false) => {
-  themePickerOverlay.classList.remove("show");
-  themePickerOverlay.setAttribute("aria-hidden", "true");
-  if (restoreFocus) document.getElementById("openThemePicker").focus();
-};
-document.getElementById("openThemePicker").addEventListener("click", () => {
-  themePickerOverlay.classList.add("show");
-  themePickerOverlay.setAttribute("aria-hidden", "false");
-  themePickerOverlay.querySelector('[data-theme-mode="' + themeMode + '"]').focus();
-});
-document.getElementById("cancelThemePicker").addEventListener("click", () => closeThemePicker(true));
-themePickerOverlay.addEventListener("click", (event) => {
-  if (event.target === themePickerOverlay) closeThemePicker(true);
-});
-themePickerOverlay.querySelectorAll("[data-theme-mode]").forEach((button) => {
-  button.addEventListener("click", () => {
-    applyTheme(button.dataset.themeMode, true);
-    closeThemePicker(true);
-  });
-});
 document.addEventListener("keydown", (event) => {
   if (event.key === "Escape" && document.getElementById("streakOverlay").classList.contains("show")) closeStreakSheet(true);
   if (event.key === "Escape" && document.getElementById("deleteConfirmOverlay").classList.contains("show")) closeDeleteConfirmation(true);
-  if (event.key === "Escape" && themePickerOverlay.classList.contains("show")) closeThemePicker(true);
 });
 document.getElementById("txdate").value = todayStr();
 updateProfileNameInput();
@@ -1517,9 +1897,67 @@ render();
 // Local demo auth adapter. Replace these handlers with Supabase Auth calls when configured.
 const AUTH_ACCOUNT_KEY = "tanatracker-demo-account";
 const AUTH_EMAIL_KEY = "tanatracker-remembered-email";
+const AUTH_SESSION_UNLOCK_KEY = "tanatracker-auth-session-unlocked";
 let authMode = "";
 let authModeTransitionLocked = false;
 let authModeTransitionTimer = null;
+let isLoggingIn = false;
+const authOverlay = document.getElementById("authOverlay");
+const appShell = document.querySelector(".app-shell");
+const loginForm = document.getElementById("loginForm");
+const loginEmailInput = document.getElementById("loginEmail");
+const loginPasswordInput = document.getElementById("loginPassword");
+const signupEmailInput = document.getElementById("signupEmail");
+const signupPasswordInput = document.getElementById("signupPassword");
+const signupNameInput = document.getElementById("signupName");
+const forgotEmailInput = document.getElementById("forgotEmail");
+const loginSubmitButton = loginForm.querySelector('button[type="submit"]');
+const AUTH_EMAIL_PATTERN = /^[^\s@]+@[^\s@]+$/;
+function setAuthFieldInvalid(input, invalid) {
+  if (!input) return;
+  if (invalid) input.setAttribute("aria-invalid", "true");
+  else input.removeAttribute("aria-invalid");
+}
+function setAuthGateLock(locked) {
+  if (!appShell) return;
+  if (locked && appShell.contains(document.activeElement) && typeof document.activeElement.blur === "function") {
+    document.activeElement.blur();
+  }
+  if ("inert" in appShell) appShell.inert = Boolean(locked);
+  if (locked) appShell.setAttribute("aria-hidden", "true");
+  else appShell.removeAttribute("aria-hidden");
+}
+function markAuthSessionUnlocked() {
+  try { sessionStorage.setItem(AUTH_SESSION_UNLOCK_KEY, "1"); } catch (error) {}
+}
+function isAuthSessionUnlocked() {
+  try { return sessionStorage.getItem(AUTH_SESSION_UNLOCK_KEY) === "1"; } catch (error) { return false; }
+}
+function clearAuthSessionUnlocked() {
+  try { sessionStorage.removeItem(AUTH_SESSION_UNLOCK_KEY); } catch (error) {}
+}
+function resetAuthGateForm() {
+  if (loginPasswordInput) loginPasswordInput.value = "";
+  [loginEmailInput, loginPasswordInput, signupNameInput, signupEmailInput, signupPasswordInput, forgotEmailInput]
+    .forEach((input) => setAuthFieldInvalid(input, false));
+  setMorphButtonState(loginSubmitButton, "idle");
+}
+async function hashDemoPassword(password) {
+  const payload = `tanatracker-demo:${password}`;
+  try {
+    if (window.crypto?.subtle && typeof TextEncoder !== "undefined") {
+      const bytes = new TextEncoder().encode(payload);
+      const digest = await window.crypto.subtle.digest("SHA-256", bytes);
+      return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
+    }
+  } catch (error) {}
+  let hash = 2166136261;
+  for (let index = 0; index < payload.length; index++) {
+    hash ^= payload.charCodeAt(index);
+    hash = Math.imul(hash, 16777619);
+  }
+  return `fallback-${(hash >>> 0).toString(16)}`;
+}
 function showAuthMessage(message, kind = "info") {
   const box = document.getElementById("authMessage");
   box.textContent = message;
@@ -1560,22 +1998,38 @@ function setAuthMode(nextMode) {
   document.getElementById("authSubtitle").textContent = titles[nextMode][1];
 }
 function closeAuthOverlay() {
-  void closeOverlayAnimated(document.getElementById("authOverlay"));
+  return setAuthOverlayOpen(false);
 }
 function readDemoAccount() {
   try { return JSON.parse(localStorage.getItem(AUTH_ACCOUNT_KEY) || "null"); }
   catch (error) { return null; }
 }
 function setAuthOverlayOpen(isOpen) {
-  const overlay = document.getElementById("authOverlay");
   if (isOpen) {
-    cancelOverlayExit(overlay);
-    overlay.classList.remove("is-leaving");
-    overlay.classList.add("show");
-    overlay.setAttribute("aria-hidden", "false");
-  } else void closeOverlayAnimated(overlay);
+    cancelOverlayExit(authOverlay);
+    authOverlay.classList.remove("is-leaving");
+    authOverlay.classList.add("show");
+    authOverlay.setAttribute("aria-hidden", "false");
+    setAuthGateLock(true);
+    return Promise.resolve();
+  }
+  // Guard: app-shell tidak boleh terbuka tanpa flag login eksplisit di sesi ini.
+  if (!isAuthSessionUnlocked()) {
+    cancelOverlayExit(authOverlay);
+    authOverlay.classList.remove("is-leaving");
+    authOverlay.classList.add("show");
+    authOverlay.setAttribute("aria-hidden", "false");
+    setAuthGateLock(true);
+    return Promise.resolve();
+  }
+  return closeOverlayAnimated(authOverlay).then(() => {
+    if (!authOverlay.classList.contains("show")) setAuthGateLock(false);
+  });
 }
-async function activateSupabaseUser(user) {
+async function activateSupabaseUser(user, options = {}) {
+  const { closeAuth = true } = options;
+  setDataLoading(true);
+  try {
   if (!user?.id) throw new Error("Sesi Supabase tidak memiliki ID user.");
   currentSupabaseUser = user;
   setCloudStatus("Memuat data akun…");
@@ -1629,15 +2083,18 @@ async function activateSupabaseUser(user) {
   } catch (error) {}
   updateProfileNameInput();
   updateProfileIdentity();
-  render();
-  setAuthOverlayOpen(false);
+  if (closeAuth) setAuthOverlayOpen(false);
   if (migratedTransactionCount) {
     setCloudStatus(`${migratedTransactionCount} transaksi lokal lama dimigrasikan ke akun ini.`, "success");
   } else {
     setCloudStatus("");
   }
+  } finally {
+    setDataLoading(false);
+  }
 }
 async function signOutFromApp() {
+  clearAuthSessionUnlocked();
   if (supabaseClient) {
     const { error } = await supabaseClient.auth.signOut();
     if (error) throw error;
@@ -1645,6 +2102,9 @@ async function signOutFromApp() {
     setAuthOverlayOpen(true);
     authModeTransitionLocked = false;
     setAuthMode("login");
+    resetAuthGateForm();
+    clearAuthMessage();
+    (loginEmailInput.value ? loginPasswordInput : loginEmailInput).focus();
     return;
   }
   currentSupabaseUser = null;
@@ -1661,56 +2121,156 @@ async function signOutFromApp() {
 document.querySelectorAll("[data-auth-mode]").forEach((button) => button.addEventListener("click", () => setAuthMode(button.dataset.authMode)));
 document.querySelectorAll("[data-auth-view]").forEach((button) => button.addEventListener("click", () => setAuthMode(button.dataset.authView)));
 setAuthMode("login");
+setAuthGateLock(authOverlay.classList.contains("show"));
 document.querySelectorAll("[data-password-target]").forEach((button) => button.addEventListener("click", () => {
   const input = document.getElementById(button.dataset.passwordTarget);
   const visible = input.type === "password";
   input.type = visible ? "text" : "password";
   button.setAttribute("aria-label", visible ? "Sembunyikan password" : "Tampilkan password");
 }));
-document.getElementById("loginForm").addEventListener("submit", async (event) => {
+initMorphButton(loginSubmitButton);
+setMorphButtonState(loginSubmitButton, "idle");
+[loginEmailInput, loginPasswordInput].forEach((input) => input.addEventListener("input", () => {
+  setAuthFieldInvalid(input, false);
+  const box = document.getElementById("authMessage");
+  if (!isLoggingIn && box.dataset.kind === "error") clearAuthMessage();
+}));
+function validateLoginFields() {
+  const email = loginEmailInput.value.trim().toLowerCase();
+  const password = loginPasswordInput.value;
+  setAuthFieldInvalid(loginEmailInput, false);
+  setAuthFieldInvalid(loginPasswordInput, false);
+  if (!email) {
+    setAuthFieldInvalid(loginEmailInput, true);
+    showAuthMessage("Email wajib diisi.", "error");
+    loginEmailInput.focus();
+    return null;
+  }
+  if (!AUTH_EMAIL_PATTERN.test(email)) {
+    setAuthFieldInvalid(loginEmailInput, true);
+    showAuthMessage("Format email belum valid. Contoh: nama@email.com", "error");
+    loginEmailInput.focus();
+    return null;
+  }
+  if (!password.trim()) {
+    setAuthFieldInvalid(loginPasswordInput, true);
+    showAuthMessage("Password wajib diisi.", "error");
+    loginPasswordInput.focus();
+    return null;
+  }
+  return { email, password };
+}
+loginForm.addEventListener("keydown", (event) => {
+  if (event.key === "Enter" && isLoggingIn) event.preventDefault();
+});
+loginForm.addEventListener("submit", async (event) => {
   event.preventDefault();
-  const email = document.getElementById("loginEmail").value.trim().toLowerCase();
-  const password = document.getElementById("loginPassword").value;
-  if (!email || !password) return showAuthMessage("Isi email dan password terlebih dahulu.", "error");
-  if (supabaseClient) {
-    showAuthMessage("Sedang masuk…");
-    let data, error;
-    try { ({ data, error } = await supabaseClient.auth.signInWithPassword({ email, password })); }
-    catch (requestError) { return showAuthMessage(`Koneksi Supabase gagal: ${requestError.message}`, "error"); }
-    if (error) return showAuthMessage(error.message, "error");
-    try { await activateSupabaseUser(data.user); }
-    catch (syncError) { showAuthMessage(`Berhasil autentikasi, tetapi data akun gagal dimuat: ${syncError.message}`, "error"); }
-    if (document.getElementById("rememberMe").checked) {
-      try { localStorage.setItem(AUTH_EMAIL_KEY, email); } catch (storageError) {}
+  if (isLoggingIn) return;
+  clearAuthMessage();
+  const credentials = validateLoginFields();
+  if (!credentials) return;
+  const { email, password } = credentials;
+  isLoggingIn = true;
+  setMorphButtonState(loginSubmitButton, "loading", "Memeriksa...");
+  try {
+    const startedAt = performance.now();
+    if (supabaseClient) {
+      showAuthMessage("Sedang masuk…");
+      let data, error;
+      try { ({ data, error } = await supabaseClient.auth.signInWithPassword({ email, password })); }
+      catch (requestError) { throw new Error(`Koneksi Supabase gagal: ${requestError.message}`); }
+      if (error) throw new Error(error.message);
+      try { await activateSupabaseUser(data.user, { closeAuth: false }); }
+      catch (syncError) { throw new Error(`Berhasil autentikasi, tetapi data akun gagal dimuat: ${syncError.message}`); }
+      if (document.getElementById("rememberMe").checked) {
+        try { localStorage.setItem(AUTH_EMAIL_KEY, email); } catch (storageError) {}
+      } else {
+        try { localStorage.removeItem(AUTH_EMAIL_KEY); } catch (storageError) {}
+      }
     } else {
-      try { localStorage.removeItem(AUTH_EMAIL_KEY); } catch (storageError) {}
+      const account = readDemoAccount();
+      if (account && account.email !== email) throw new Error("Email ini belum terdaftar di demo lokal. Silakan daftar terlebih dahulu.");
+      if (account) {
+        const passwordHash = await hashDemoPassword(password);
+        if (account.passwordHash) {
+          if (passwordHash !== account.passwordHash) throw new Error("Password salah. Periksa kembali lalu coba lagi.");
+        } else {
+          try { localStorage.setItem(AUTH_ACCOUNT_KEY, JSON.stringify({ ...account, passwordHash })); } catch (error) {}
+        }
+      }
+      if (document.getElementById("rememberMe").checked) {
+        try { localStorage.setItem(AUTH_EMAIL_KEY, email); } catch (error) {}
+      } else {
+        try { localStorage.removeItem(AUTH_EMAIL_KEY); } catch (error) {}
+      }
+      if (account?.name) {
+        profileUsername = account.name;
+        try { localStorage.setItem(PROFILE_KEY, profileUsername); } catch (error) {}
+        updateProfileNameInput();
+        updateProfileIdentity();
+      }
+      const greetingEl = document.getElementById("greetingText");
+      if (greetingEl) greetingEl.textContent = `Hai, ${profileUsername || "Investor"}`;
     }
-    return;
+    markAuthSessionUnlocked();
+    const elapsed = performance.now() - startedAt;
+    if (elapsed < 260) await wait(260 - elapsed);
+    clearAuthMessage();
+    setMorphButtonState(loginSubmitButton, "success");
+    showToast("Berhasil masuk", "success");
+    await wait(900);
+    loginPasswordInput.value = "";
+    setAuthFieldInvalid(loginEmailInput, false);
+    setAuthFieldInvalid(loginPasswordInput, false);
+    await closeAuthOverlay();
+    showTab("portfolio", true);
+  } catch (error) {
+    const message = error?.message || "Gagal masuk. Silakan coba lagi.";
+    setMorphButtonState(loginSubmitButton, "error");
+    showAuthMessage(message, "error");
+    showToast(message, "error");
+    await wait(1250);
+    setMorphButtonState(loginSubmitButton, "idle");
+    loginPasswordInput.focus();
+  } finally {
+    isLoggingIn = false;
+    if (loginSubmitButton?.disabled) setMorphButtonState(loginSubmitButton, "idle");
   }
-  const account = readDemoAccount();
-  if (account && account.email !== email) return showAuthMessage("Email ini belum terdaftar di demo lokal. Silakan daftar terlebih dahulu.", "error");
-  if (document.getElementById("rememberMe").checked) {
-    try { localStorage.setItem(AUTH_EMAIL_KEY, email); } catch (error) {}
-  } else {
-    try { localStorage.removeItem(AUTH_EMAIL_KEY); } catch (error) {}
-  }
-  if (account?.name) {
-    profileUsername = account.name;
-    try { localStorage.setItem(PROFILE_KEY, profileUsername); } catch (error) {}
-    updateProfileNameInput();
-    updateProfileIdentity();
-  }
-  const greetingEl = document.getElementById("greetingText");
-  if (greetingEl) greetingEl.textContent = `Hai, ${profileUsername || "Investor"}`;
-  closeAuthOverlay();
 });
 document.getElementById("signupForm").addEventListener("submit", async (event) => {
   event.preventDefault();
-  const email = document.getElementById("signupEmail").value.trim().toLowerCase();
-  const name = document.getElementById("signupName").value.replace(/[\u0000-\u001f\u007f]/g, "").trim().slice(0, 40);
+  clearAuthMessage();
+  const email = signupEmailInput.value.trim().toLowerCase();
+  const name = signupNameInput.value.replace(/[\u0000-\u001f\u007f]/g, "").trim().slice(0, 40);
+  const password = signupPasswordInput.value;
+  setAuthFieldInvalid(signupEmailInput, false);
+  setAuthFieldInvalid(signupPasswordInput, false);
+  if (!email) {
+    setAuthFieldInvalid(signupEmailInput, true);
+    showAuthMessage("Email wajib diisi.", "error");
+    signupEmailInput.focus();
+    return;
+  }
+  if (!AUTH_EMAIL_PATTERN.test(email)) {
+    setAuthFieldInvalid(signupEmailInput, true);
+    showAuthMessage("Format email belum valid. Contoh: nama@email.com", "error");
+    signupEmailInput.focus();
+    return;
+  }
+  if (!password.trim()) {
+    setAuthFieldInvalid(signupPasswordInput, true);
+    showAuthMessage("Password wajib diisi.", "error");
+    signupPasswordInput.focus();
+    return;
+  }
+  if (password.length < 6) {
+    setAuthFieldInvalid(signupPasswordInput, true);
+    showAuthMessage("Password minimal 6 karakter.", "error");
+    signupPasswordInput.focus();
+    return;
+  }
   if (supabaseClient) {
     showAuthMessage("Sedang membuat akun…");
-    const password = document.getElementById("signupPassword").value;
     let data, error;
     try {
       ({ data, error } = await supabaseClient.auth.signUp({
@@ -1720,8 +2280,9 @@ document.getElementById("signupForm").addEventListener("submit", async (event) =
       }));
     } catch (requestError) { return showAuthMessage(`Koneksi Supabase gagal: ${requestError.message}`, "error"); }
     if (error) return showAuthMessage(error.message, "error");
-    document.getElementById("loginEmail").value = email;
+    loginEmailInput.value = email;
     if (data.session && data.user) {
+      markAuthSessionUnlocked();
       try { await activateSupabaseUser(data.user); }
       catch (syncError) { showAuthMessage(`Akun dibuat, tetapi data profil gagal dimuat: ${syncError.message}`, "error"); }
     } else {
@@ -1732,19 +2293,37 @@ document.getElementById("signupForm").addEventListener("submit", async (event) =
     return;
   }
   if (readDemoAccount()?.email === email) return showAuthMessage("Email ini sudah terdaftar. Silakan masuk.", "error");
-  try { localStorage.setItem(AUTH_ACCOUNT_KEY, JSON.stringify({ email, name })); }
+  const passwordHash = await hashDemoPassword(password);
+  try { localStorage.setItem(AUTH_ACCOUNT_KEY, JSON.stringify({ email, name, passwordHash })); }
   catch (error) { return showAuthMessage("Akun demo tidak bisa disimpan di browser ini.", "error"); }
-  document.getElementById("loginEmail").value = email;
+  loginEmailInput.value = email;
   document.getElementById("rememberMe").checked = false;
-  document.getElementById("loginPassword").value = "";
+  loginPasswordInput.value = "";
+  setAuthFieldInvalid(loginEmailInput, false);
+  setAuthFieldInvalid(loginPasswordInput, false);
   authModeTransitionLocked = false;
   setAuthMode("login");
-  showAuthMessage("Akun demo dibuat. Kamu bisa masuk sekarang.", "success");
+  showAuthMessage("Akun demo dibuat. Masukkan password lalu klik Masuk.", "success");
+  loginPasswordInput.focus();
 });
 document.getElementById("forgotForm").addEventListener("submit", async (event) => {
   event.preventDefault();
+  clearAuthMessage();
+  const email = forgotEmailInput.value.trim().toLowerCase();
+  setAuthFieldInvalid(forgotEmailInput, false);
+  if (!email) {
+    setAuthFieldInvalid(forgotEmailInput, true);
+    showAuthMessage("Email wajib diisi.", "error");
+    forgotEmailInput.focus();
+    return;
+  }
+  if (!AUTH_EMAIL_PATTERN.test(email)) {
+    setAuthFieldInvalid(forgotEmailInput, true);
+    showAuthMessage("Format email belum valid. Contoh: nama@email.com", "error");
+    forgotEmailInput.focus();
+    return;
+  }
   if (supabaseClient) {
-    const email = document.getElementById("forgotEmail").value.trim().toLowerCase();
     showAuthMessage("Mengirim tautan reset…");
     let error;
     try { ({ error } = await supabaseClient.auth.resetPasswordForEmail(email)); }
@@ -1754,6 +2333,11 @@ document.getElementById("forgotForm").addEventListener("submit", async (event) =
   }
   showAuthMessage("Jika email terdaftar, tautan reset akan dikirim. Dalam mode demo, email tidak benar-benar dikirim.", "success");
 });
+[signupEmailInput, signupPasswordInput, forgotEmailInput].forEach((input) => input.addEventListener("input", () => {
+  setAuthFieldInvalid(input, false);
+  const box = document.getElementById("authMessage");
+  if (box.dataset.kind === "error") clearAuthMessage();
+}));
 try {
   const rememberedEmail = localStorage.getItem(AUTH_EMAIL_KEY);
   if (rememberedEmail) {
@@ -1767,6 +2351,7 @@ document.getElementById("logoutBtn").addEventListener("click", async () => {
   catch (error) { setCloudStatus(`Keluar gagal: ${error.message}`, "error"); }
 });
 function handleCloudSignOut() {
+  clearAuthSessionUnlocked();
   currentSupabaseUser = null;
   tx = [];
   profileUsername = "";
@@ -1776,37 +2361,69 @@ function handleCloudSignOut() {
   setAuthOverlayOpen(true);
   authModeTransitionLocked = false;
   setAuthMode("login");
+  resetAuthGateForm();
+  clearAuthMessage();
+  (loginEmailInput.value ? loginPasswordInput : loginEmailInput).focus();
   setCloudStatus("");
 }
 async function initializeSupabaseSession() {
+  // Selalu mulai dari gate login yang terkunci.
+  setAuthOverlayOpen(true);
+  setAuthGateLock(true);
   if (!supabaseClient) {
+    // Demo lokal tidak punya sesi tersimpan: selalu mulai dari gate login.
+    setAuthOverlayOpen(true);
+    authModeTransitionLocked = false;
+    setAuthMode("login");
     if (supabaseSettingsProvided) showAuthMessage("Library Supabase gagal dimuat dari CDN. Periksa koneksi browser.", "error");
     return;
   }
-  supabaseClient.auth.onAuthStateChange((event, session) => {
-    if (event === "SIGNED_OUT" && currentSupabaseUser) handleCloudSignOut();
-    if (event === "SIGNED_IN" && currentSupabaseUser && session?.user?.id && session.user.id !== currentSupabaseUser.id) {
-      void activateSupabaseUser(session.user).catch((syncError) => showAuthMessage(`Data akun gagal dimuat: ${syncError.message}`, "error"));
+  setDataLoading(true);
+  try {
+    supabaseClient.auth.onAuthStateChange((event, session) => {
+      if (event === "SIGNED_OUT") {
+        clearAuthSessionUnlocked();
+        if (currentSupabaseUser) handleCloudSignOut();
+      }
+      if (event === "SIGNED_IN" && currentSupabaseUser && session?.user?.id && session.user.id !== currentSupabaseUser.id) {
+        void activateSupabaseUser(session.user).catch((syncError) => showAuthMessage(`Data akun gagal dimuat: ${syncError.message}`, "error"));
+      }
+    });
+    let data, error;
+    try { ({ data, error } = await supabaseClient.auth.getSession()); }
+    catch (requestError) {
+      setAuthOverlayOpen(true);
+      showAuthMessage(`Sesi Supabase gagal dibaca: ${requestError.message}`, "error");
+      return;
     }
-  });
-  let data, error;
-  try { ({ data, error } = await supabaseClient.auth.getSession()); }
-  catch (requestError) {
-    showAuthMessage(`Sesi Supabase gagal dibaca: ${requestError.message}`, "error");
-    return;
+    if (error) {
+      setAuthOverlayOpen(true);
+      showAuthMessage(`Sesi Supabase gagal dibaca: ${error.message}`, "error");
+      return;
+    }
+    if (!data.session?.user) {
+      tx = [];
+      setAuthOverlayOpen(true);
+      return;
+    }
+    if (!isAuthSessionUnlocked()) {
+      // Ada sesi Supabase tersimpan (localStorage), tetapi user belum submit kredensial di sesi ini.
+      // Jangan panggil activateSupabaseUser / jangan tutup overlay auth.
+      console.info("[auth-gate] Sesi Supabase tersimpan diabaikan sampai user login eksplisit di sesi ini.");
+      currentSupabaseUser = null;
+      tx = [];
+      setAuthOverlayOpen(true);
+      return;
+    }
+    try { await activateSupabaseUser(data.session.user); }
+    catch (syncError) {
+      currentSupabaseUser = null;
+      setAuthOverlayOpen(true);
+      showAuthMessage(`Sesi aktif, tetapi data akun gagal dimuat: ${syncError.message}`, "error");
+    }
+  } finally {
+    setDataLoading(false);
   }
-  if (error) {
-    showAuthMessage(`Sesi Supabase gagal dibaca: ${error.message}`, "error");
-    return;
-  }
-  if (!data.session?.user) {
-    tx = [];
-    render();
-    setAuthOverlayOpen(true);
-    return;
-  }
-  try { await activateSupabaseUser(data.session.user); }
-  catch (syncError) { showAuthMessage(`Sesi aktif, tetapi data akun gagal dimuat: ${syncError.message}`, "error"); }
 }
 void initializeSupabaseSession();
 
