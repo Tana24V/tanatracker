@@ -875,25 +875,42 @@ function computeStreakInfo(refDateStr = todayStr()) {
       if (/^\d{4}-(0[1-9]|1[0-2])$/.test(ym)) buyMonths.add(ym);
     }
   });
-  if (!buyMonths.size) return { streak: 0, months: [], hasAnyBuy: false };
+  if (!buyMonths.size) return { streak: 0, months: [], hasAnyBuy: false, isGrace: false };
   const currentYm = refDateStr.slice(0, 7);
-  if (!buyMonths.has(currentYm)) {
-    return { streak: 0, months: [], hasAnyBuy: true };
-  }
+  const shiftMonth = (year, month, delta) => {
+    const total = year * 12 + (month - 1) + delta;
+    return { year: Math.floor(total / 12), month: (total % 12) + 1 };
+  };
   let [y, m] = currentYm.split("-").map(Number);
+  let isGrace = false;
+  if (!buyMonths.has(currentYm)) {
+    const previous = shiftMonth(y, m, -1);
+    const previousYm = `${previous.year}-${String(previous.month).padStart(2, "0")}`;
+    if (!buyMonths.has(previousYm)) {
+      return { streak: 0, months: [], hasAnyBuy: true, isGrace: false };
+    }
+    y = previous.year;
+    m = previous.month;
+    isGrace = true;
+  }
   const months = [];
   while (true) {
     const key = `${y}-${String(m).padStart(2, "0")}`;
     if (buyMonths.has(key)) {
       months.unshift(key);
-      m--;
-      if (m === 0) {
-        m = 12;
-        y--;
-      }
+      const previous = shiftMonth(y, m, -1);
+      y = previous.year;
+      m = previous.month;
     } else break;
   }
-  return { streak: months.length, months, hasAnyBuy: true };
+  return { streak: months.length, months, hasAnyBuy: true, isGrace };
+}
+function setStreakFlameState(streak) {
+  const isLit = streak > 0;
+  const headerFlame = document.getElementById("flameIcon");
+  if (headerFlame) headerFlame.classList.toggle("lit", isLit);
+  const sheetFlame = document.querySelector(".streak-sheet-flame");
+  if (sheetFlame) sheetFlame.classList.toggle("lit", isLit);
 }
 let streakCalendarYear = new Date().getFullYear();
 function getLongestMonthlyStreak() {
@@ -915,7 +932,9 @@ function getLongestMonthlyStreak() {
   return longest;
 }
 function renderStreakSheet() {
-  const currentStreak = computeStreakInfo().streak;
+  const streakInfo = computeStreakInfo();
+  const currentStreak = streakInfo.streak;
+  setStreakFlameState(currentStreak);
   document.getElementById("streakSheetCurrent").textContent = String(currentStreak);
   document.getElementById("longestStreakValue").textContent = String(getLongestMonthlyStreak());
   document.getElementById("streakCalendarYear").textContent = String(streakCalendarYear);
@@ -935,13 +954,19 @@ function renderStreakSheet() {
     return `<div class="streak-month${isActive ? " is-active" : ""}" role="listitem" aria-label="${month} ${streakCalendarYear}, ${counts[index]} transaksi"><span class="streak-month-name">${month}</span><span class="streak-month-icon">${icon}</span><small>${counts[index] ? `${counts[index]} transaksi` : "Belum ada"}</small></div>`;
   }).join("");
   const banner = document.getElementById("streakStatusBanner");
+  const now = new Date();
+  const currentYear = now.getFullYear();
+  const currentMonthName = MONTH_ABBR[now.getMonth() + 1];
+  const showGraceBanner = streakInfo.isGrace && currentStreak > 0 && streakCalendarYear === currentYear;
   banner.classList.toggle("is-perfect", activeCount === 12);
   banner.textContent = activeCount === 12
     ? `Perfect streak! Semua 12 bulan pada ${streakCalendarYear} tercatat.`
-    : activeCount === 0
-      ? `Belum ada transaksi pada ${streakCalendarYear}. Catat transaksi untuk memulai.`
-      : `${activeCount} bulan aktif · ${12 - activeCount} bulan lagi menuju perfect streak.`;
-  document.getElementById("streakYearNext").disabled = streakCalendarYear >= new Date().getFullYear();
+    : showGraceBanner
+      ? `Streak ${currentStreak} bulan masih aktif hingga akhir ${currentMonthName} ${currentYear}. Catat transaksi untuk melanjutkan.`
+      : activeCount === 0
+        ? `Belum ada transaksi pada ${streakCalendarYear}. Catat transaksi untuk memulai.`
+        : `${activeCount} bulan aktif · ${12 - activeCount} bulan lagi menuju perfect streak.`;
+  document.getElementById("streakYearNext").disabled = streakCalendarYear >= currentYear;
 }
 function openStreakSheet() {
   renderStreakSheet();
@@ -1358,8 +1383,7 @@ function render() {
   const { streak } = computeStreakInfo();
   document.getElementById("streakNum").textContent = streak;
   updateProfileSummary(streak, held);
-  const flameEl = document.getElementById("flameIcon");
-  if (flameEl) flameEl.classList.toggle("lit", streak > 0);
+  setStreakFlameState(streak);
   const txlist = document.getElementById("txlist");
   document.getElementById("txCount").textContent = tx.length;
   const query = txSearchQuery.toLowerCase();
@@ -1898,10 +1922,23 @@ render();
 const AUTH_ACCOUNT_KEY = "tanatracker-demo-account";
 const AUTH_EMAIL_KEY = "tanatracker-remembered-email";
 const AUTH_SESSION_UNLOCK_KEY = "tanatracker-auth-session-unlocked";
+const AUTH_LOCAL_SESSION_KEY = "tanatracker-demo-session";
+const PIN_STORAGE_PREFIX = "tanatracker-pin:";
+const PIN_LENGTH = 6;
+const PIN_MAX_ATTEMPTS = 5;
+const PIN_LOCKOUT_MS = 30000;
+const PIN_HASH_ITERATIONS = 120000;
+let appSessionUnlocked = false;
 let authMode = "";
 let authModeTransitionLocked = false;
 let authModeTransitionTimer = null;
 let isLoggingIn = false;
+let pendingPinIdentity = "";
+let pendingPinSupabaseUser = null;
+let pendingPinLocalAccount = null;
+let isPinSettingUp = false;
+let isPinUnlocking = false;
+let pinCooldownTimer = null;
 const authOverlay = document.getElementById("authOverlay");
 const appShell = document.querySelector(".app-shell");
 const loginForm = document.getElementById("loginForm");
@@ -1912,11 +1949,42 @@ const signupPasswordInput = document.getElementById("signupPassword");
 const signupNameInput = document.getElementById("signupName");
 const forgotEmailInput = document.getElementById("forgotEmail");
 const loginSubmitButton = loginForm.querySelector('button[type="submit"]');
+const authModeTabs = document.querySelector(".auth-mode-tabs");
+const pinSetupForm = document.getElementById("pinSetupForm");
+const pinSetupInput = document.getElementById("pinSetupInput");
+const pinConfirmInput = document.getElementById("pinConfirmInput");
+const pinSetupSubmit = document.getElementById("pinSetupSubmit");
+const pinUnlockForm = document.getElementById("pinUnlockForm");
+const pinUnlockInput = document.getElementById("pinUnlockInput");
+const pinUnlockSubmit = document.getElementById("pinUnlockSubmit");
+const pinCooldownText = document.getElementById("pinCooldownText");
 const AUTH_EMAIL_PATTERN = /^[^\s@]+@[^\s@]+$/;
 function setAuthFieldInvalid(input, invalid) {
   if (!input) return;
   if (invalid) input.setAttribute("aria-invalid", "true");
   else input.removeAttribute("aria-invalid");
+}
+function setPinInputInvalid(input, invalid) {
+  if (!input) return;
+  setAuthFieldInvalid(input, invalid);
+  input.closest("[data-pin-wrap]")?.classList.toggle("is-invalid", Boolean(invalid));
+}
+function syncPinDots(input) {
+  if (!input) return;
+  const digits = input.value.replace(/\D/g, "").slice(0, PIN_LENGTH);
+  if (input.value !== digits) input.value = digits;
+  const wrap = input.closest("[data-pin-wrap]");
+  if (!wrap) return;
+  wrap.querySelectorAll(".pin-dots span").forEach((dot, index) => {
+    dot.classList.toggle("is-filled", index < digits.length);
+  });
+}
+function shakePinForm(form) {
+  if (!form) return;
+  form.classList.remove("is-shake");
+  void form.offsetWidth;
+  form.classList.add("is-shake");
+  window.setTimeout(() => form.classList.remove("is-shake"), 460);
 }
 function setAuthGateLock(locked) {
   if (!appShell) return;
@@ -1928,12 +1996,14 @@ function setAuthGateLock(locked) {
   else appShell.removeAttribute("aria-hidden");
 }
 function markAuthSessionUnlocked() {
+  appSessionUnlocked = true;
   try { sessionStorage.setItem(AUTH_SESSION_UNLOCK_KEY, "1"); } catch (error) {}
 }
 function isAuthSessionUnlocked() {
-  try { return sessionStorage.getItem(AUTH_SESSION_UNLOCK_KEY) === "1"; } catch (error) { return false; }
+  return appSessionUnlocked;
 }
 function clearAuthSessionUnlocked() {
+  appSessionUnlocked = false;
   try { sessionStorage.removeItem(AUTH_SESSION_UNLOCK_KEY); } catch (error) {}
 }
 function resetAuthGateForm() {
@@ -1970,6 +2040,133 @@ function clearAuthMessage() {
   box.textContent = "";
   delete box.dataset.kind;
 }
+function supabaseIdentity(user) {
+  return user?.id ? `sb:${user.id}` : "";
+}
+function localIdentity(email) {
+  const normalized = String(email || "").trim().toLowerCase();
+  return normalized ? `local:${normalized}` : "";
+}
+function readLocalSession() {
+  try {
+    const stored = JSON.parse(localStorage.getItem(AUTH_LOCAL_SESSION_KEY) || "null");
+    const email = typeof stored?.email === "string" ? stored.email.trim().toLowerCase() : "";
+    if (!email) return null;
+    const account = readDemoAccount();
+    if (!account || String(account.email || "").trim().toLowerCase() !== email) return null;
+    return { email, account };
+  } catch (error) {
+    return null;
+  }
+}
+function writeLocalSession(account) {
+  try { localStorage.setItem(AUTH_LOCAL_SESSION_KEY, JSON.stringify({ email: account.email })); } catch (error) {}
+}
+function clearLocalSession() {
+  try { localStorage.removeItem(AUTH_LOCAL_SESSION_KEY); } catch (error) {}
+}
+function pinStorageKey(identity) {
+  return `${PIN_STORAGE_PREFIX}${identity}`;
+}
+function readPinRecord(identity) {
+  if (!identity) return null;
+  try {
+    const record = JSON.parse(localStorage.getItem(pinStorageKey(identity)) || "null");
+    if (!record || typeof record.hash !== "string" || typeof record.salt !== "string") return null;
+    return {
+      ...record,
+      failedAttempts: Number(record.failedAttempts) || 0,
+      lockedUntil: Number(record.lockedUntil) || 0,
+    };
+  } catch (error) {
+    return null;
+  }
+}
+function savePinRecord(identity, record) {
+  if (!identity) return false;
+  try {
+    localStorage.setItem(pinStorageKey(identity), JSON.stringify(record));
+    return true;
+  } catch (error) {
+    return false;
+  }
+}
+function removePinRecord(identity) {
+  if (!identity) return;
+  try { localStorage.removeItem(pinStorageKey(identity)); } catch (error) {}
+}
+function generatePinSalt() {
+  const bytes = new Uint8Array(16);
+  if (window.crypto?.getRandomValues) window.crypto.getRandomValues(bytes);
+  else for (let index = 0; index < bytes.length; index++) bytes[index] = Math.floor(Math.random() * 256);
+  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+function fallbackPinHash(pin, salt, iterations) {
+  const payload = `${salt}:${pin}`;
+  let h1 = 0x811c9dc5;
+  let h2 = 0x01000193;
+  for (let round = 0; round < iterations; round++) {
+    for (let index = 0; index < payload.length; index++) {
+      const code = payload.charCodeAt(index) ^ (round & 0xff);
+      h1 ^= code;
+      h1 = Math.imul(h1, 16777619);
+      h2 = Math.imul(h2 ^ code, 2246822519);
+    }
+  }
+  return `fnv-${(h1 >>> 0).toString(16).padStart(8, "0")}${(h2 >>> 0).toString(16).padStart(8, "0")}`;
+}
+async function derivePinHash(pin, salt, algorithm = "PBKDF2-SHA256", iterations = PIN_HASH_ITERATIONS) {
+  const rounds = Number(iterations) || PIN_HASH_ITERATIONS;
+  if (algorithm === "FNV1A-ITER") {
+    return { algorithm, iterations: rounds, hash: fallbackPinHash(pin, salt, rounds) };
+  }
+  if (!window.crypto?.subtle || typeof TextEncoder === "undefined") {
+    throw new Error("Verifikasi PIN membutuhkan koneksi aman (HTTPS) di browser ini.");
+  }
+  const encoder = new TextEncoder();
+  const keyMaterial = await window.crypto.subtle.importKey("raw", encoder.encode(pin), "PBKDF2", false, ["deriveBits"]);
+  const bits = await window.crypto.subtle.deriveBits(
+    { name: "PBKDF2", salt: encoder.encode(salt), iterations: rounds, hash: "SHA-256" },
+    keyMaterial,
+    256
+  );
+  return {
+    algorithm: "PBKDF2-SHA256",
+    iterations: rounds,
+    hash: Array.from(new Uint8Array(bits), (byte) => byte.toString(16).padStart(2, "0")).join(""),
+  };
+}
+function safeEqual(a, b) {
+  if (typeof a !== "string" || typeof b !== "string" || a.length !== b.length) return false;
+  let diff = 0;
+  for (let index = 0; index < a.length; index++) diff |= a.charCodeAt(index) ^ b.charCodeAt(index);
+  return diff === 0;
+}
+async function createPinRecord(pin) {
+  const salt = generatePinSalt();
+  let derived;
+  if (window.crypto?.subtle && typeof TextEncoder !== "undefined") {
+    derived = await derivePinHash(pin, salt, "PBKDF2-SHA256", PIN_HASH_ITERATIONS);
+  } else {
+    derived = { algorithm: "FNV1A-ITER", iterations: 20000, hash: fallbackPinHash(pin, salt, 20000) };
+  }
+  return {
+    version: 1,
+    algorithm: derived.algorithm,
+    iterations: derived.iterations,
+    salt,
+    hash: derived.hash,
+    createdAt: new Date().toISOString(),
+    failedAttempts: 0,
+    lockedUntil: 0,
+  };
+}
+async function verifyPinRecord(record, pin) {
+  if (!record || typeof record.salt !== "string" || typeof record.hash !== "string") return false;
+  const algorithm = record.algorithm === "FNV1A-ITER" ? "FNV1A-ITER" : "PBKDF2-SHA256";
+  const derived = await derivePinHash(pin, record.salt, algorithm, record.iterations);
+  return safeEqual(derived.hash, record.hash);
+}
 function setAuthMode(nextMode) {
   if (nextMode === authMode || authModeTransitionLocked) return;
   authMode = nextMode;
@@ -1981,7 +2178,13 @@ function setAuthMode(nextMode) {
   document.getElementById("loginForm").hidden = nextMode !== "login";
   document.getElementById("signupForm").hidden = nextMode !== "signup";
   document.getElementById("forgotForm").hidden = nextMode !== "forgot";
-  document.querySelector(".auth-mode-tabs").dataset.activeMode = ["login", "signup"].includes(nextMode) ? nextMode : "none";
+  pinSetupForm.hidden = nextMode !== "pin-setup";
+  pinUnlockForm.hidden = nextMode !== "pin-unlock";
+  const isPinView = nextMode === "pin-setup" || nextMode === "pin-unlock";
+  if (authModeTabs) {
+    authModeTabs.hidden = isPinView;
+    authModeTabs.dataset.activeMode = ["login", "signup"].includes(nextMode) ? nextMode : "none";
+  }
   document.querySelectorAll("[data-auth-mode]").forEach((button) => {
     const selected = button.dataset.authMode === nextMode;
     if (button.getAttribute("role") === "tab") {
@@ -1993,6 +2196,8 @@ function setAuthMode(nextMode) {
     login: ["Selamat datang kembali", "Masuk untuk melanjutkan perjalanan investasimu."],
     signup: ["Mulai bersama TanaTracker", "Buat akun demo untuk mencatat perjalanan investasimu."],
     forgot: ["Atur ulang password", "Masukkan email untuk menerima tautan reset."],
+    "pin-setup": ["Buat PIN 6 digit", "Buat PIN baru untuk membuka TanaTracker di perangkat ini."],
+    "pin-unlock": ["Masukkan PIN 6 digit", "Masukkan PIN untuk membuka kembali portofoliomu."],
   };
   document.getElementById("authTitle").textContent = titles[nextMode][0];
   document.getElementById("authSubtitle").textContent = titles[nextMode][1];
@@ -2093,18 +2298,167 @@ async function activateSupabaseUser(user, options = {}) {
     setDataLoading(false);
   }
 }
+function setPendingPinContext(identity, context = {}) {
+  pendingPinIdentity = identity;
+  pendingPinSupabaseUser = context.supabaseUser || null;
+  pendingPinLocalAccount = context.localAccount || null;
+}
+function clearPendingPinContext() {
+  pendingPinIdentity = "";
+  pendingPinSupabaseUser = null;
+  pendingPinLocalAccount = null;
+}
+function stopPinCooldownTimer() {
+  if (pinCooldownTimer) {
+    window.clearInterval(pinCooldownTimer);
+    pinCooldownTimer = null;
+  }
+}
+function resetPinSetupForm() {
+  if (!pinSetupForm) return;
+  pinSetupInput.value = "";
+  pinConfirmInput.value = "";
+  pinSetupInput.disabled = false;
+  pinConfirmInput.disabled = false;
+  syncPinDots(pinSetupInput);
+  syncPinDots(pinConfirmInput);
+  setPinInputInvalid(pinSetupInput, false);
+  setPinInputInvalid(pinConfirmInput, false);
+  pinSetupForm.classList.remove("is-shake");
+  setMorphButtonState(pinSetupSubmit, "idle");
+}
+function resetPinUnlockForm() {
+  if (!pinUnlockForm) return;
+  stopPinCooldownTimer();
+  pinUnlockInput.value = "";
+  pinUnlockInput.disabled = false;
+  syncPinDots(pinUnlockInput);
+  setPinInputInvalid(pinUnlockInput, false);
+  pinUnlockForm.classList.remove("is-shake", "is-locked");
+  if (pinCooldownText) {
+    pinCooldownText.hidden = true;
+    pinCooldownText.textContent = "";
+  }
+  setMorphButtonState(pinUnlockSubmit, "idle");
+}
+function refreshPinCooldownUI() {
+  if (!pinUnlockForm || !pinCooldownText) return;
+  const record = pendingPinIdentity ? readPinRecord(pendingPinIdentity) : null;
+  const remaining = Math.max(0, (record?.lockedUntil || 0) - Date.now());
+  if (remaining > 0) {
+    pinCooldownText.hidden = false;
+    pinCooldownText.textContent = `Terlalu banyak percobaan. Coba lagi dalam ${Math.ceil(remaining / 1000)} detik.`;
+    pinUnlockForm.classList.add("is-locked");
+    pinUnlockInput.disabled = true;
+    if (!isPinUnlocking) pinUnlockSubmit.disabled = true;
+    if (!pinCooldownTimer) pinCooldownTimer = window.setInterval(refreshPinCooldownUI, 250);
+    return;
+  }
+  stopPinCooldownTimer();
+  pinCooldownText.hidden = true;
+  pinCooldownText.textContent = "";
+  pinUnlockForm.classList.remove("is-locked");
+  if (!isPinUnlocking) {
+    pinUnlockInput.disabled = false;
+    if (!pinUnlockSubmit?.classList.contains("is-morph-loading")
+      && !pinUnlockSubmit?.classList.contains("is-morph-success")
+      && !pinUnlockSubmit?.classList.contains("is-morph-error")) {
+      pinUnlockSubmit.disabled = false;
+    }
+  }
+}
+function showPinSetup(identity, context = {}) {
+  setPendingPinContext(identity, context);
+  authModeTransitionLocked = false;
+  setAuthMode("pin-setup");
+  setAuthOverlayOpen(true);
+  resetPinUnlockForm();
+  resetPinSetupForm();
+  clearAuthMessage();
+  window.setTimeout(() => pinSetupInput?.focus(), 80);
+}
+function showPinUnlock(identity, context = {}) {
+  setPendingPinContext(identity, context);
+  authModeTransitionLocked = false;
+  setAuthMode("pin-unlock");
+  setAuthOverlayOpen(true);
+  resetPinSetupForm();
+  resetPinUnlockForm();
+  clearAuthMessage();
+  refreshPinCooldownUI();
+  window.setTimeout(() => { if (!pinUnlockInput.disabled) pinUnlockInput.focus(); }, 80);
+}
+function applyLocalAccountProfile(account) {
+  if (!account) return;
+  if (account.name) {
+    profileUsername = String(account.name).replace(/[\u0000-\u001f\u007f]/g, "").trim().slice(0, 40);
+    try { localStorage.setItem(PROFILE_KEY, profileUsername); } catch (error) {}
+  }
+  updateProfileNameInput();
+  updateProfileIdentity();
+  const greetingEl = document.getElementById("greetingText");
+  if (greetingEl) greetingEl.textContent = `Hai, ${profileUsername || "Investor"}`;
+}
+async function finishPinSuccess(button, toastMessage) {
+  setMorphButtonState(button, "success");
+  showToast(toastMessage, "success");
+  await wait(650);
+  markAuthSessionUnlocked();
+  clearAuthMessage();
+  await closeAuthOverlay();
+  resetPinSetupForm();
+  resetPinUnlockForm();
+  clearPendingPinContext();
+  showTab("portfolio", true);
+}
+async function handlePinReauthenticate(message = "Masukkan email dan password untuk masuk ulang.") {
+  if (isPinUnlocking || isPinSettingUp) return;
+  const identity = pendingPinIdentity;
+  if (identity) removePinRecord(identity);
+  stopPinCooldownTimer();
+  clearLocalSession();
+  clearAuthSessionUnlocked();
+  const hadCloudUser = Boolean(currentSupabaseUser);
+  currentSupabaseUser = null;
+  if (supabaseClient && (hadCloudUser || pendingPinSupabaseUser)) {
+    try { await supabaseClient.auth.signOut(); } catch (error) {}
+  }
+  clearPendingPinContext();
+  if (supabaseClient) {
+    tx = [];
+    profileUsername = "";
+    updateProfileNameInput();
+    updateProfileIdentity();
+    render();
+    setCloudStatus("");
+  }
+  setAuthOverlayOpen(true);
+  authModeTransitionLocked = false;
+  setAuthMode("login");
+  resetAuthGateForm();
+  resetPinSetupForm();
+  resetPinUnlockForm();
+  clearAuthMessage();
+  showAuthMessage(message, "info");
+  window.setTimeout(() => (loginEmailInput.value ? loginPasswordInput : loginEmailInput).focus(), 80);
+}
 async function signOutFromApp() {
   clearAuthSessionUnlocked();
+  stopPinCooldownTimer();
+  clearPendingPinContext();
   if (supabaseClient) {
     const { error } = await supabaseClient.auth.signOut();
     if (error) throw error;
   } else {
+    clearLocalSession();
+    resetPinSetupForm();
+    resetPinUnlockForm();
     setAuthOverlayOpen(true);
     authModeTransitionLocked = false;
     setAuthMode("login");
     resetAuthGateForm();
     clearAuthMessage();
-    (loginEmailInput.value ? loginPasswordInput : loginEmailInput).focus();
+    window.setTimeout(() => (loginEmailInput.value ? loginPasswordInput : loginEmailInput).focus(), 80);
     return;
   }
   currentSupabaseUser = null;
@@ -2116,6 +2470,9 @@ async function signOutFromApp() {
   setAuthOverlayOpen(true);
   authModeTransitionLocked = false;
   setAuthMode("login");
+  resetAuthGateForm();
+  resetPinSetupForm();
+  resetPinUnlockForm();
   setCloudStatus("");
 }
 document.querySelectorAll("[data-auth-mode]").forEach((button) => button.addEventListener("click", () => setAuthMode(button.dataset.authMode)));
@@ -2174,43 +2531,70 @@ loginForm.addEventListener("submit", async (event) => {
   setMorphButtonState(loginSubmitButton, "loading", "Memeriksa...");
   try {
     const startedAt = performance.now();
+    let pinIdentity = "";
+    let pinContext = null;
     if (supabaseClient) {
       showAuthMessage("Sedang masuk…");
       let data, error;
       try { ({ data, error } = await supabaseClient.auth.signInWithPassword({ email, password })); }
       catch (requestError) { throw new Error(`Koneksi Supabase gagal: ${requestError.message}`); }
       if (error) throw new Error(error.message);
-      try { await activateSupabaseUser(data.user, { closeAuth: false }); }
-      catch (syncError) { throw new Error(`Berhasil autentikasi, tetapi data akun gagal dimuat: ${syncError.message}`); }
       if (document.getElementById("rememberMe").checked) {
         try { localStorage.setItem(AUTH_EMAIL_KEY, email); } catch (storageError) {}
       } else {
         try { localStorage.removeItem(AUTH_EMAIL_KEY); } catch (storageError) {}
       }
+      pinIdentity = supabaseIdentity(data.user);
+      pinContext = { supabaseUser: data.user };
+      if (!readPinRecord(pinIdentity)) {
+        const elapsed = performance.now() - startedAt;
+        if (elapsed < 260) await wait(260 - elapsed);
+        clearAuthMessage();
+        setMorphButtonState(loginSubmitButton, "success");
+        showToast("Berhasil masuk. Buat PIN 6 digit.", "success");
+        await wait(650);
+        loginPasswordInput.value = "";
+        setAuthFieldInvalid(loginEmailInput, false);
+        setAuthFieldInvalid(loginPasswordInput, false);
+        setMorphButtonState(loginSubmitButton, "idle");
+        showPinSetup(pinIdentity, pinContext);
+        return;
+      }
+      try { await activateSupabaseUser(data.user, { closeAuth: false }); }
+      catch (syncError) { throw new Error(`Berhasil autentikasi, tetapi data akun gagal dimuat: ${syncError.message}`); }
     } else {
       const account = readDemoAccount();
-      if (account && account.email !== email) throw new Error("Email ini belum terdaftar di demo lokal. Silakan daftar terlebih dahulu.");
-      if (account) {
-        const passwordHash = await hashDemoPassword(password);
-        if (account.passwordHash) {
-          if (passwordHash !== account.passwordHash) throw new Error("Password salah. Periksa kembali lalu coba lagi.");
-        } else {
-          try { localStorage.setItem(AUTH_ACCOUNT_KEY, JSON.stringify({ ...account, passwordHash })); } catch (error) {}
-        }
+      const accountEmail = String(account?.email || "").trim().toLowerCase();
+      if (!account || accountEmail !== email) throw new Error("Email ini belum terdaftar di demo lokal. Silakan daftar terlebih dahulu.");
+      const passwordHash = await hashDemoPassword(password);
+      if (account.passwordHash) {
+        if (passwordHash !== account.passwordHash) throw new Error("Password salah. Periksa kembali lalu coba lagi.");
+      } else {
+        try { localStorage.setItem(AUTH_ACCOUNT_KEY, JSON.stringify({ ...account, passwordHash })); } catch (error) {}
       }
       if (document.getElementById("rememberMe").checked) {
         try { localStorage.setItem(AUTH_EMAIL_KEY, email); } catch (error) {}
       } else {
         try { localStorage.removeItem(AUTH_EMAIL_KEY); } catch (error) {}
       }
-      if (account?.name) {
-        profileUsername = account.name;
-        try { localStorage.setItem(PROFILE_KEY, profileUsername); } catch (error) {}
-        updateProfileNameInput();
-        updateProfileIdentity();
+      writeLocalSession(account);
+      pinIdentity = localIdentity(email);
+      pinContext = { localAccount: account };
+      if (!readPinRecord(pinIdentity)) {
+        const elapsed = performance.now() - startedAt;
+        if (elapsed < 260) await wait(260 - elapsed);
+        clearAuthMessage();
+        setMorphButtonState(loginSubmitButton, "success");
+        showToast("Berhasil masuk. Buat PIN 6 digit.", "success");
+        await wait(650);
+        loginPasswordInput.value = "";
+        setAuthFieldInvalid(loginEmailInput, false);
+        setAuthFieldInvalid(loginPasswordInput, false);
+        setMorphButtonState(loginSubmitButton, "idle");
+        showPinSetup(pinIdentity, pinContext);
+        return;
       }
-      const greetingEl = document.getElementById("greetingText");
-      if (greetingEl) greetingEl.textContent = `Hai, ${profileUsername || "Investor"}`;
+      applyLocalAccountProfile(account);
     }
     markAuthSessionUnlocked();
     const elapsed = performance.now() - startedAt;
@@ -2282,9 +2666,20 @@ document.getElementById("signupForm").addEventListener("submit", async (event) =
     if (error) return showAuthMessage(error.message, "error");
     loginEmailInput.value = email;
     if (data.session && data.user) {
-      markAuthSessionUnlocked();
-      try { await activateSupabaseUser(data.user); }
-      catch (syncError) { showAuthMessage(`Akun dibuat, tetapi data profil gagal dimuat: ${syncError.message}`, "error"); }
+      const identity = supabaseIdentity(data.user);
+      if (!readPinRecord(identity)) {
+        clearAuthMessage();
+        showPinSetup(identity, { supabaseUser: data.user });
+      } else {
+        try {
+          await activateSupabaseUser(data.user, { closeAuth: false });
+          markAuthSessionUnlocked();
+          await closeAuthOverlay();
+          showTab("portfolio", true);
+        } catch (syncError) {
+          showAuthMessage(`Akun dibuat, tetapi data profil gagal dimuat: ${syncError.message}`, "error");
+        }
+      }
     } else {
       authModeTransitionLocked = false;
       setAuthMode("login");
@@ -2292,7 +2687,7 @@ document.getElementById("signupForm").addEventListener("submit", async (event) =
     }
     return;
   }
-  if (readDemoAccount()?.email === email) return showAuthMessage("Email ini sudah terdaftar. Silakan masuk.", "error");
+  if (String(readDemoAccount()?.email || "").trim().toLowerCase() === email) return showAuthMessage("Email ini sudah terdaftar. Silakan masuk.", "error");
   const passwordHash = await hashDemoPassword(password);
   try { localStorage.setItem(AUTH_ACCOUNT_KEY, JSON.stringify({ email, name, passwordHash })); }
   catch (error) { return showAuthMessage("Akun demo tidak bisa disimpan di browser ini.", "error"); }
@@ -2333,6 +2728,186 @@ document.getElementById("forgotForm").addEventListener("submit", async (event) =
   }
   showAuthMessage("Jika email terdaftar, tautan reset akan dikirim. Dalam mode demo, email tidak benar-benar dikirim.", "success");
 });
+[pinSetupInput, pinConfirmInput, pinUnlockInput].forEach((input) => {
+  input.addEventListener("input", () => {
+    syncPinDots(input);
+    setPinInputInvalid(input, false);
+    const box = document.getElementById("authMessage");
+    if (box.dataset.kind === "error" && !isPinSettingUp && !isPinUnlocking) clearAuthMessage();
+  });
+  input.addEventListener("keydown", (event) => {
+    if (event.key === "Enter" && (isPinSettingUp || isPinUnlocking)) event.preventDefault();
+  });
+});
+pinSetupForm.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  if (isPinSettingUp) return;
+  clearAuthMessage();
+  const pin = pinSetupInput.value.replace(/\D/g, "");
+  const confirmPin = pinConfirmInput.value.replace(/\D/g, "");
+  setPinInputInvalid(pinSetupInput, false);
+  setPinInputInvalid(pinConfirmInput, false);
+  if (!/^\d{6}$/.test(pin)) {
+    setPinInputInvalid(pinSetupInput, true);
+    showAuthMessage("PIN harus 6 digit angka.", "error");
+    pinSetupInput.focus();
+    return;
+  }
+  if (pin !== confirmPin) {
+    setPinInputInvalid(pinConfirmInput, true);
+    showAuthMessage("Konfirmasi PIN belum sama. Ketik ulang 6 digit yang sama.", "error");
+    shakePinForm(pinSetupForm);
+    pinConfirmInput.focus();
+    pinConfirmInput.select?.();
+    return;
+  }
+  const identity = pendingPinIdentity;
+  if (!identity) {
+    showAuthMessage("Sesi login tidak ditemukan. Silakan masuk ulang.", "error");
+    return;
+  }
+  isPinSettingUp = true;
+  setMorphButtonState(pinSetupSubmit, "loading", "Menyimpan PIN...");
+  try {
+    const startedAt = performance.now();
+    const record = await createPinRecord(pin);
+    if (pendingPinSupabaseUser && supabaseClient) {
+      try { await activateSupabaseUser(pendingPinSupabaseUser, { closeAuth: false }); }
+      catch (syncError) { throw new Error(`PIN belum tersimpan. Data akun gagal dimuat: ${syncError.message}`); }
+    } else if (pendingPinLocalAccount) {
+      applyLocalAccountProfile(pendingPinLocalAccount);
+    }
+    if (!savePinRecord(identity, record)) throw new Error("PIN tidak bisa disimpan di browser ini.");
+    const elapsed = performance.now() - startedAt;
+    if (elapsed < 260) await wait(260 - elapsed);
+    pinSetupInput.value = "";
+    pinConfirmInput.value = "";
+    syncPinDots(pinSetupInput);
+    syncPinDots(pinConfirmInput);
+    setPinInputInvalid(pinSetupInput, false);
+    setPinInputInvalid(pinConfirmInput, false);
+    await finishPinSuccess(pinSetupSubmit, "PIN 6 digit tersimpan");
+  } catch (error) {
+    const message = error?.message || "PIN gagal disimpan. Silakan coba lagi.";
+    setMorphButtonState(pinSetupSubmit, "error");
+    shakePinForm(pinSetupForm);
+    showAuthMessage(message, "error");
+    await wait(1100);
+    setMorphButtonState(pinSetupSubmit, "idle");
+    pinSetupInput.focus();
+  } finally {
+    isPinSettingUp = false;
+    if (pinSetupSubmit?.disabled) setMorphButtonState(pinSetupSubmit, "idle");
+  }
+});
+pinUnlockForm.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  if (isPinUnlocking) return;
+  clearAuthMessage();
+  const pin = pinUnlockInput.value.replace(/\D/g, "");
+  setPinInputInvalid(pinUnlockInput, false);
+  if (!/^\d{6}$/.test(pin)) {
+    setPinInputInvalid(pinUnlockInput, true);
+    showAuthMessage("PIN harus 6 digit angka.", "error");
+    pinUnlockInput.focus();
+    pinUnlockInput.select?.();
+    return;
+  }
+  const identity = pendingPinIdentity;
+  const existingRecord = identity ? readPinRecord(identity) : null;
+  if (!identity) {
+    showAuthMessage("Sesi login tidak ditemukan. Silakan masuk ulang.", "error");
+    return;
+  }
+  if (!existingRecord) {
+    showPinSetup(identity, { supabaseUser: pendingPinSupabaseUser, localAccount: pendingPinLocalAccount });
+    return;
+  }
+  const lockRemaining = Math.max(0, (existingRecord.lockedUntil || 0) - Date.now());
+  if (lockRemaining > 0) {
+    refreshPinCooldownUI();
+    showAuthMessage(`Terlalu banyak percobaan. Coba lagi dalam ${Math.ceil(lockRemaining / 1000)} detik.`, "error");
+    return;
+  }
+  isPinUnlocking = true;
+  setMorphButtonState(pinUnlockSubmit, "loading", "Memverifikasi PIN...");
+  pinUnlockInput.disabled = true;
+  try {
+    const startedAt = performance.now();
+    const isValid = await verifyPinRecord(existingRecord, pin);
+    const elapsed = performance.now() - startedAt;
+    if (elapsed < 260) await wait(260 - elapsed);
+    if (!isValid) {
+      existingRecord.failedAttempts = (Number(existingRecord.failedAttempts) || 0) + 1;
+      let message = "";
+      if (existingRecord.failedAttempts >= PIN_MAX_ATTEMPTS) {
+        existingRecord.failedAttempts = 0;
+        existingRecord.lockedUntil = Date.now() + PIN_LOCKOUT_MS;
+        savePinRecord(identity, existingRecord);
+        message = `PIN salah. Terlalu banyak percobaan. Coba lagi dalam ${Math.ceil(PIN_LOCKOUT_MS / 1000)} detik.`;
+      } else {
+        savePinRecord(identity, existingRecord);
+        message = `PIN salah. Sisa percobaan ${PIN_MAX_ATTEMPTS - existingRecord.failedAttempts}.`;
+      }
+      setPinInputInvalid(pinUnlockInput, true);
+      setMorphButtonState(pinUnlockSubmit, "error");
+      shakePinForm(pinUnlockForm);
+      showAuthMessage(message, "error");
+      await wait(1100);
+      pinUnlockInput.value = "";
+      syncPinDots(pinUnlockInput);
+      setPinInputInvalid(pinUnlockInput, false);
+      pinUnlockInput.disabled = false;
+      setMorphButtonState(pinUnlockSubmit, "idle");
+      refreshPinCooldownUI();
+      if (!pinUnlockInput.disabled) pinUnlockInput.focus();
+      return;
+    }
+    existingRecord.failedAttempts = 0;
+    existingRecord.lockedUntil = 0;
+    savePinRecord(identity, existingRecord);
+    if (pendingPinSupabaseUser && supabaseClient && !currentSupabaseUser) {
+      try { await activateSupabaseUser(pendingPinSupabaseUser, { closeAuth: false }); }
+      catch (syncError) {
+        setMorphButtonState(pinUnlockSubmit, "error");
+        showAuthMessage(`PIN benar, tetapi data akun gagal dimuat: ${syncError.message}`, "error");
+        await wait(1100);
+        pinUnlockInput.value = "";
+        syncPinDots(pinUnlockInput);
+        pinUnlockInput.disabled = false;
+        setMorphButtonState(pinUnlockSubmit, "idle");
+        pinUnlockInput.focus();
+        return;
+      }
+    } else if (pendingPinLocalAccount) {
+      applyLocalAccountProfile(pendingPinLocalAccount);
+    }
+    pinUnlockInput.value = "";
+    syncPinDots(pinUnlockInput);
+    await finishPinSuccess(pinUnlockSubmit, "Berhasil membuka kunci");
+  } catch (error) {
+    const message = error?.message || "Verifikasi PIN gagal. Silakan coba lagi.";
+    setMorphButtonState(pinUnlockSubmit, "error");
+    shakePinForm(pinUnlockForm);
+    showAuthMessage(message, "error");
+    await wait(1100);
+    pinUnlockInput.disabled = false;
+    setMorphButtonState(pinUnlockSubmit, "idle");
+    refreshPinCooldownUI();
+    if (!pinUnlockInput.disabled) pinUnlockInput.focus();
+  } finally {
+    isPinUnlocking = false;
+    if (!pinUnlockForm?.classList.contains("is-locked") && pinUnlockSubmit?.disabled) {
+      setMorphButtonState(pinUnlockSubmit, "idle");
+    }
+  }
+});
+document.getElementById("forgotPinBtn")?.addEventListener("click", () => {
+  void handlePinReauthenticate("Masukkan email dan password untuk masuk ulang. Buat PIN baru setelah berhasil masuk.");
+});
+document.getElementById("pinSetupReauthBtn")?.addEventListener("click", () => {
+  void handlePinReauthenticate("Masukkan email dan password untuk masuk ulang.");
+});
 [signupEmailInput, signupPasswordInput, forgotEmailInput].forEach((input) => input.addEventListener("input", () => {
   setAuthFieldInvalid(input, false);
   const box = document.getElementById("authMessage");
@@ -2352,6 +2927,8 @@ document.getElementById("logoutBtn").addEventListener("click", async () => {
 });
 function handleCloudSignOut() {
   clearAuthSessionUnlocked();
+  stopPinCooldownTimer();
+  clearPendingPinContext();
   currentSupabaseUser = null;
   tx = [];
   profileUsername = "";
@@ -2362,16 +2939,25 @@ function handleCloudSignOut() {
   authModeTransitionLocked = false;
   setAuthMode("login");
   resetAuthGateForm();
+  resetPinSetupForm();
+  resetPinUnlockForm();
   clearAuthMessage();
-  (loginEmailInput.value ? loginPasswordInput : loginEmailInput).focus();
+  window.setTimeout(() => (loginEmailInput.value ? loginPasswordInput : loginEmailInput).focus(), 80);
   setCloudStatus("");
 }
 async function initializeSupabaseSession() {
-  // Selalu mulai dari gate login yang terkunci.
+  // Selalu mulai dari gate terkunci; PIN tidak boleh di-bypass lewat sessionStorage.
+  clearAuthSessionUnlocked();
   setAuthOverlayOpen(true);
   setAuthGateLock(true);
   if (!supabaseClient) {
-    // Demo lokal tidak punya sesi tersimpan: selalu mulai dari gate login.
+    const localSession = readLocalSession();
+    if (localSession) {
+      const identity = localIdentity(localSession.email);
+      if (readPinRecord(identity)) showPinUnlock(identity, { localAccount: localSession.account });
+      else showPinSetup(identity, { localAccount: localSession.account });
+      return;
+    }
     setAuthOverlayOpen(true);
     authModeTransitionLocked = false;
     setAuthMode("login");
@@ -2403,24 +2989,18 @@ async function initializeSupabaseSession() {
     }
     if (!data.session?.user) {
       tx = [];
-      setAuthOverlayOpen(true);
-      return;
-    }
-    if (!isAuthSessionUnlocked()) {
-      // Ada sesi Supabase tersimpan (localStorage), tetapi user belum submit kredensial di sesi ini.
-      // Jangan panggil activateSupabaseUser / jangan tutup overlay auth.
-      console.info("[auth-gate] Sesi Supabase tersimpan diabaikan sampai user login eksplisit di sesi ini.");
-      currentSupabaseUser = null;
-      tx = [];
-      setAuthOverlayOpen(true);
-      return;
-    }
-    try { await activateSupabaseUser(data.session.user); }
-    catch (syncError) {
       currentSupabaseUser = null;
       setAuthOverlayOpen(true);
-      showAuthMessage(`Sesi aktif, tetapi data akun gagal dimuat: ${syncError.message}`, "error");
+      authModeTransitionLocked = false;
+      setAuthMode("login");
+      return;
     }
+    // Sesi Supabase aktif: jangan panggil activateSupabaseUser sebelum PIN terverifikasi.
+    const identity = supabaseIdentity(data.session.user);
+    currentSupabaseUser = null;
+    tx = [];
+    if (readPinRecord(identity)) showPinUnlock(identity, { supabaseUser: data.session.user });
+    else showPinSetup(identity, { supabaseUser: data.session.user });
   } finally {
     setDataLoading(false);
   }

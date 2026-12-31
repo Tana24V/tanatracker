@@ -1,4 +1,4 @@
-const CACHE_NAME = "tanatracker-v2";
+const CACHE_NAME = "tanatracker-v3";
 const APP_SHELL = [
   "./",
   "./index.html",

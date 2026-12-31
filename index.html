@@ -460,6 +460,37 @@
         <button class="auth-submit" type="submit">Kirim Link Reset</button>
         <p class="auth-switch-copy"><button type="button" class="auth-text-link" data-auth-mode="login">&#8592; Kembali ke Masuk</button></p>
       </form>
+      <form id="pinSetupForm" class="auth-form pin-form" novalidate hidden>
+        <div class="auth-field">
+          <label for="pinSetupInput">PIN 6 digit baru</label>
+          <div class="pin-entry-wrap" data-pin-wrap="pinSetupInput">
+            <div class="pin-dots" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span><span></span></div>
+            <input id="pinSetupInput" name="pin" class="pin-native-input" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="6" autocomplete="new-password" aria-label="Masukkan PIN 6 digit baru" required />
+          </div>
+        </div>
+        <div class="auth-field">
+          <label for="pinConfirmInput">Konfirmasi PIN 6 digit</label>
+          <div class="pin-entry-wrap" data-pin-wrap="pinConfirmInput">
+            <div class="pin-dots" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span><span></span></div>
+            <input id="pinConfirmInput" name="pinConfirm" class="pin-native-input" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="6" autocomplete="new-password" aria-label="Konfirmasi PIN 6 digit" required />
+          </div>
+          <small class="auth-field-hint">PIN hanya disimpan dalam bentuk hash terenkripsi di perangkat ini.</small>
+        </div>
+        <button class="auth-submit" id="pinSetupSubmit" type="submit">Simpan PIN &amp; Masuk</button>
+        <p class="auth-switch-copy"><button type="button" class="auth-text-link" id="pinSetupReauthBtn">Lupa / Masuk ulang dengan email</button></p>
+      </form>
+      <form id="pinUnlockForm" class="auth-form pin-form" novalidate hidden>
+        <div class="auth-field">
+          <label for="pinUnlockInput">PIN 6 digit</label>
+          <div class="pin-entry-wrap" data-pin-wrap="pinUnlockInput">
+            <div class="pin-dots" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span><span></span></div>
+            <input id="pinUnlockInput" name="pinUnlock" class="pin-native-input" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="6" autocomplete="one-time-code" aria-label="Masukkan PIN 6 digit" required />
+          </div>
+          <small class="pin-cooldown-text" id="pinCooldownText" role="status" aria-live="polite" hidden></small>
+        </div>
+        <button class="auth-submit" id="pinUnlockSubmit" type="submit">Buka Kunci</button>
+        <p class="auth-switch-copy"><button type="button" class="auth-text-link" id="forgotPinBtn">Lupa PIN / Masuk ulang</button></p>
+      </form>
       <p class="auth-demo-note">Mode demo lokal · kredensial tersimpan hanya di perangkat ini · siap dihubungkan ke Supabase Auth</p>
     </section>
   </div>
